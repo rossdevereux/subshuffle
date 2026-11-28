@@ -6,49 +6,66 @@ import {
   ScrollView,
   Pressable,
   Modal,
-  TextInput,
 } from 'react-native';
 import Svg, { Rect, Circle, Line } from 'react-native-svg';
-import { useRouter } from 'expo-router';
-import { SuggestedSubPlan, SubsPerWindowOption } from '@subshuffle/shared';
+import {
+  GoalScorer,
+  SuggestedSubPlan,
+  SubsPerWindowOption,
+  getFixturePotmIds,
+} from '@subshuffle/shared';
 import { useMobileMatchday } from '../../src/context/MobileMatchdayContext';
 import { MobileHeaderBar } from '../../src/components/MobileHeaderBar';
 
-export default function PitchAndBenchScreen() {
-  const router = useRouter();
+function formatStopwatch(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export default function TouchlineLiveMatchConsoleScreen() {
   const {
     activeTeam,
     activeFixture,
     players,
     activePeriod,
     setActivePeriod,
-    availableFormations,
     activeFormation,
-    changeFormation,
-    selectedSwapSource,
-    handleTapPlayerNode,
-    autoRotateLineup,
-    resetMatchSheet,
-    setMatchCaptain,
-    toggleFixedPlayerPosition,
-    togglePlayerInMatchSquad,
+    isTimerRunning,
+    elapsedSeconds,
+    periodDurationSeconds,
+    scheduledAlarmsCount,
+    togglePeriodTimer,
+    resetPeriodTimer,
+    executePlannedSub,
+    executeImmediateCustomSub,
+    updateFixtureScore,
+    setPlayerOfTheMatch,
+    savePostMatchRecording,
     fetchSuggestedSubs,
     applySuggestedPlansToSchedule,
-    addCustomScheduledSub,
-    removeScheduledSub,
     triggerEarlyDeparture,
     shareFixtureToWhatsApp,
     exportFixturePdf,
+    openWebPlanner,
+    refreshAllData,
+    loading,
     sunlightMode,
   } = useMobileMatchday();
 
-  // Modals state
-  const [subSchedulerOpen, setSubSchedulerOpen] = useState(false);
-  const [customSubModalOpen, setCustomSubModalOpen] = useState(false);
-  const [squadModalOpen, setSquadModalOpen] = useState(false);
-  const [departureModalOpen, setDepartureModalOpen] = useState(false);
+  // Touchline Modals
+  const [goalScorerModalOpen, setGoalScorerModalOpen] = useState(false);
+  const [customLiveSubModalOpen, setCustomLiveSubModalOpen] = useState(false);
+  const [liveSubOffId, setLiveSubOffId] = useState('');
+  const [liveSubOnId, setLiveSubOnId] = useState('');
 
-  // Rolling Sub Scheduler state
+  // Early departure / Injury Call-Off Modal
+  const [departureModalOpen, setDepartureModalOpen] = useState(false);
+  const [departPlayerId, setDepartPlayerId] = useState<string>('');
+  const [departReason, setDepartReason] = useState<'injured' | 'left_early' | 'unwell'>('injured');
+
+  // Quick Sub Scheduler Fallback Modal
+  const [subSchedulerOpen, setSubSchedulerOpen] = useState(false);
   const [subInterval, setSubInterval] = useState<number>(
     activeFixture.midPeriodSubIntervalMinutes ||
       activeTeam.settings.defaultSubIntervalMinutes ||
@@ -59,31 +76,59 @@ export default function PitchAndBenchScreen() {
   const [suggestedPlans, setSuggestedPlans] = useState<SuggestedSubPlan[]>([]);
   const [loadingSubs, setLoadingSubs] = useState<boolean>(false);
 
-  // Custom sub form state
-  const [customSubMinute, setCustomSubMinute] = useState<string>('10');
-  const [customOffId, setCustomOffId] = useState<string>('');
-  const [customOnId, setCustomOnId] = useState<string>('');
+  // Full-Time & POTM Modal
+  const [completeModalOpen, setCompleteModalOpen] = useState(false);
+  const [selectedPotmIds, setSelectedPotmIds] = useState<string[]>(() =>
+    getFixturePotmIds(activeFixture)
+  );
 
-  // Early departure form state
-  const [departPlayerId, setDepartPlayerId] = useState<string>('');
-  const [departReason, setDepartReason] = useState<'injured' | 'left_early' | 'unwell'>('injured');
+  // Collapsible Pitch Preview state
+  const [showPitchPreview, setShowPitchPreview] = useState<boolean>(true);
 
+  const playerMap = new Map(players.map((p) => [p.id, p]));
   const periodCount =
     activeFixture.matchPeriodCount || activeTeam.settings.matchPeriodCount || 2;
   const lineupsList = activeFixture.matchSquad?.lineupsByPeriod || [];
   const currentLineup =
     lineupsList.find((lp) => lp.period === activePeriod) || lineupsList[0];
 
-  const playerMap = new Map(players.map((p) => [p.id, p]));
+  const allPlannedSubs = activeFixture.matchSquad?.plannedInGameSubs || [];
+  const plannedSubsForPeriod = allPlannedSubs.filter((s) => s.period === activePeriod);
+
   const fixedMap = {
     ...(activeFixture.fixedPlayerPositions || {}),
     ...(activeFixture.matchSquad?.fixedPlayerPositions || {}),
   };
   const selectedIds = activeFixture.matchSquad?.selectedPlayerIds || [];
-  const restedPlayers = players.filter((p) => !selectedIds.includes(p.id));
-  const plannedSubs = activeFixture.matchSquad?.plannedInGameSubs || [];
 
-  const openSubScheduler = async () => {
+  const homeScore = activeFixture.homeScore ?? 0;
+  const awayScore = activeFixture.awayScore ?? 0;
+  const ourSide: 'home' | 'away' = activeFixture.venue === 'Home' ? 'home' : 'away';
+
+  const adjustScore = async (side: 'home' | 'away', delta: number) => {
+    const nextHome = side === 'home' ? Math.max(0, homeScore + delta) : homeScore;
+    const nextAway = side === 'away' ? Math.max(0, awayScore + delta) : awayScore;
+    await updateFixtureScore(nextHome, nextAway, activeFixture.scorers, 'In Progress', true);
+    if (delta > 0 && side === ourSide) {
+      setGoalScorerModalOpen(true);
+    }
+  };
+
+  const attributeGoalToPlayer = async (player: { id: string; name: string }) => {
+    const curMin = Math.max(1, Math.floor(elapsedSeconds / 60));
+    const newScorer: GoalScorer = {
+      id: `sc_${Date.now()}`,
+      playerId: player.id,
+      playerName: player.name,
+      minute: curMin,
+      team: ourSide,
+    };
+    const nextScorers = [...(activeFixture.scorers || []), newScorer];
+    await updateFixtureScore(homeScore, awayScore, nextScorers, 'In Progress', true);
+    setGoalScorerModalOpen(false);
+  };
+
+  const openQuickSubScheduler = async () => {
     setSubSchedulerOpen(true);
     setLoadingSubs(true);
     try {
@@ -111,9 +156,16 @@ export default function PitchAndBenchScreen() {
     }
   };
 
-  const selectedPlayerObj = selectedSwapSource
-    ? playerMap.get(selectedSwapSource.playerId)
-    : undefined;
+  const handleFinishMatch = async () => {
+    await updateFixtureScore(homeScore, awayScore, activeFixture.scorers, 'Completed', false);
+    await setPlayerOfTheMatch(selectedPotmIds);
+    await savePostMatchRecording({
+      trackingMode: 'full_credit',
+      actualMinutesByPlayer: {},
+      recordedAt: new Date().toISOString(),
+    });
+    setCompleteModalOpen(false);
+  };
 
   return (
     <ScrollView
@@ -122,294 +174,403 @@ export default function PitchAndBenchScreen() {
     >
       <MobileHeaderBar />
 
-      {/* Top Matchday Quick Actions */}
-      <View style={styles.quickActionRow}>
-        <Pressable style={styles.primaryActionBtn} onPress={() => autoRotateLineup()}>
-          <Text style={styles.primaryActionText}>⚡ Auto-Rotate</Text>
-        </Pressable>
-        <Pressable style={styles.secondaryActionBtn} onPress={openSubScheduler}>
-          <Text style={styles.secondaryActionText}>
-            ⏱️ Sub Scheduler ({plannedSubs.length})
+      {/* Web Planner Handoff Banner */}
+      <View style={[styles.webHandoffBanner, sunlightMode && styles.cardSunlight]}>
+        <View style={styles.webHandoffTextCol}>
+          <Text style={styles.webHandoffTitle}>
+            Need to edit squad, formations, or auto-rotate?
           </Text>
-        </Pressable>
-        <Pressable
-          style={styles.customSubActionBtn}
-          onPress={() => setCustomSubModalOpen(true)}
-        >
-          <Text style={styles.customSubActionText}>➕ Custom Sub</Text>
-        </Pressable>
-        <Pressable
-          style={styles.liveLaunchBtn}
-          onPress={() => router.push('/live-match')}
-        >
-          <Text style={styles.liveLaunchText}>▶️ Live Match</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.subActionRow}>
-        <Pressable style={styles.chipBtn} onPress={() => setSquadModalOpen(true)}>
-          <Text style={styles.chipBtnText}>
-            📋 Match Squad ({selectedIds.length}/{players.length})
+          <Text style={styles.webHandoffSub}>
+            Build your match plan on SubShuffle Web, then tap Sync.
           </Text>
-        </Pressable>
-        <Pressable style={styles.chipBtn} onPress={() => setDepartureModalOpen(true)}>
-          <Text style={styles.chipBtnText}>🚑 Call-Off / Injury Rebalance</Text>
-        </Pressable>
-        <Pressable style={styles.chipBtn} onPress={resetMatchSheet}>
-          <Text style={styles.chipBtnText}>🗑️ Reset</Text>
-        </Pressable>
-      </View>
-
-      {/* Formation Selector */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.formationScroll}
-        contentContainerStyle={{ gap: 6 }}
-      >
-        {availableFormations.map((f) => {
-          const isCurrent = f.name === activeFormation.name;
-          return (
-            <Pressable
-              key={f.id || f.name}
-              style={[styles.formationChip, isCurrent && styles.formationChipActive]}
-              onPress={() => changeFormation(f.name)}
-            >
-              <Text
-                style={[styles.formationChipText, isCurrent && styles.formationChipTextActive]}
-              >
-                {f.name} ({f.pitchPlayerCount}v{f.pitchPlayerCount})
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      {/* Period Selector Tabs */}
-      <View style={styles.periodBar}>
-        {Array.from({ length: periodCount }, (_, idx) => idx + 1).map((period) => (
+        </View>
+        <View style={styles.webHandoffActions}>
           <Pressable
-            key={period}
-            onPress={() => setActivePeriod(period)}
-            style={[
-              styles.periodTab,
-              activePeriod === period && styles.periodTabActive,
-            ]}
+            style={styles.webLaunchBtn}
+            onPress={() => openWebPlanner()}
+          >
+            <Text style={styles.webLaunchBtnText}>🌐 Plan on Web</Text>
+          </Pressable>
+          <Pressable
+            style={styles.webSyncBtn}
+            disabled={loading}
+            onPress={() => refreshAllData()}
+          >
+            <Text style={styles.webSyncBtnText}>
+              {loading ? '...' : '↻ Sync Plan'}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Period Selector Pills */}
+      <View style={styles.periodRow}>
+        {Array.from({ length: periodCount }, (_, i) => i + 1).map((p) => (
+          <Pressable
+            key={p}
+            style={[styles.periodPill, activePeriod === p && styles.periodPillActive]}
+            onPress={async () => {
+              if (activePeriod !== p) {
+                await resetPeriodTimer();
+                setActivePeriod(p);
+              }
+            }}
           >
             <Text
               style={[
-                styles.periodTabText,
-                activePeriod === period && styles.periodTabTextActive,
+                styles.periodPillText,
+                activePeriod === p && styles.periodPillTextActive,
               ]}
             >
-              {periodCount === 2 ? (period === 1 ? '1st Half' : '2nd Half') : `Period ${period}`}
+              {periodCount === 2 ? (p === 1 ? '1st Half' : '2nd Half') : `Period ${p}`}
             </Text>
           </Pressable>
         ))}
       </View>
 
-      {/* 2D SVG Tactical Pitch */}
-      <View style={[styles.pitchWrapper, sunlightMode && styles.pitchWrapperSunlight]}>
-        <Svg viewBox="0 0 100 130" style={styles.pitchSvg}>
-          <Rect
-            x="2"
-            y="2"
-            width="96"
-            height="126"
-            rx="4"
-            fill={sunlightMode ? '#064e3b' : '#065f46'}
-            stroke="#f8fafc"
-            strokeWidth="1.2"
-          />
-          <Line x1="2" y1="65" x2="98" y2="65" stroke="#f8fafc" strokeWidth="0.9" />
-          <Circle cx="50" cy="65" r="12" fill="none" stroke="#f8fafc" strokeWidth="0.9" />
-          <Rect x="22" y="2" width="56" height="18" fill="none" stroke="#f8fafc" strokeWidth="0.9" />
-          <Rect
-            x="22"
-            y="110"
-            width="56"
-            height="18"
-            fill="none"
-            stroke="#f8fafc"
-            strokeWidth="0.9"
-          />
-        </Svg>
+      {/* Hero Card: Pocket-Safe Period Clock & OS Background Alarms */}
+      <View style={[styles.timerCard, sunlightMode && styles.cardSunlight]}>
+        <Text style={styles.periodLabel}>
+          🔴 LIVE TOUCHLINE CLOCK • PERIOD {activePeriod} (TARGET{' '}
+          {Math.floor(periodDurationSeconds / 60)}:00)
+        </Text>
+        <Text style={styles.stopwatchDigits}>{formatStopwatch(elapsedSeconds)}</Text>
 
-        {/* Floating Non-Layout Shift Selected Player Toolbar */}
-        {selectedSwapSource && selectedPlayerObj && (
-          <View style={styles.floatingSelectedToolbar}>
-            <View style={styles.floatingToolbarHeader}>
-              <Text style={styles.selectedToolbarTitle} numberOfLines={1}>
-                ⚡ {selectedPlayerObj.name} selected: tap another player to swap
-              </Text>
+        <View
+          style={[
+            styles.alarmStatusBanner,
+            !isTimerRunning && styles.alarmStatusBannerIdle,
+          ]}
+        >
+          <Text
+            style={[
+              styles.alarmStatusText,
+              !isTimerRunning && styles.alarmStatusTextIdle,
+            ]}
+          >
+            {isTimerRunning
+              ? `🔔 ${scheduledAlarmsCount} OS Background Alarm(s) Armed (Pocket-Safe)`
+              : '⏸️ Start clock to arm pocket-safe background substitution & whistle alarms'}
+          </Text>
+        </View>
+
+        <View style={styles.timerControls}>
+          <Pressable
+            style={[styles.mainTimerBtn, isTimerRunning && styles.pauseTimerBtn]}
+            onPress={togglePeriodTimer}
+          >
+            <Text style={styles.mainTimerBtnText}>
+              {isTimerRunning ? '⏸️ Pause Clock' : '▶️ Start Period Clock'}
+            </Text>
+          </Pressable>
+          <Pressable style={styles.resetBtn} onPress={resetPeriodTimer}>
+            <Text style={styles.resetBtnText}>↺ Reset</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Live Scoreboard Card */}
+      <View style={[styles.scoreboardCard, sunlightMode && styles.cardSunlight]}>
+        <View style={styles.scoreCol}>
+          <Text style={styles.scoreTeamName} numberOfLines={1}>
+            {activeFixture.venue === 'Home' ? activeTeam.name : activeFixture.opponent}
+          </Text>
+          <View style={styles.scoreControls}>
+            <Pressable style={styles.scoreBtn} onPress={() => adjustScore('home', -1)}>
+              <Text style={styles.scoreBtnText}>-</Text>
+            </Pressable>
+            <Text style={styles.scoreNumber}>{homeScore}</Text>
+            <Pressable style={styles.scoreBtnAdd} onPress={() => adjustScore('home', 1)}>
+              <Text style={styles.scoreBtnAddText}>+</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        <Text style={styles.scoreVs}>:</Text>
+
+        <View style={styles.scoreCol}>
+          <Text style={styles.scoreTeamName} numberOfLines={1}>
+            {activeFixture.venue === 'Away' ? activeTeam.name : activeFixture.opponent}
+          </Text>
+          <View style={styles.scoreControls}>
+            <Pressable style={styles.scoreBtn} onPress={() => adjustScore('away', -1)}>
+              <Text style={styles.scoreBtnText}>-</Text>
+            </Pressable>
+            <Text style={styles.scoreNumber}>{awayScore}</Text>
+            <Pressable style={styles.scoreBtnAdd} onPress={() => adjustScore('away', 1)}>
+              <Text style={styles.scoreBtnAddText}>+</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+
+      {/* Scheduled Rolling Substitutions & In-Game Sub Controls */}
+      <View style={[styles.subsCard, sunlightMode && styles.cardSunlight]}>
+        <View style={styles.subsSectionHeader}>
+          <View>
+            <Text style={styles.sectionTitle}>
+              ⚡ Rolling Substitutions (Period {activePeriod})
+            </Text>
+            <Text style={styles.sectionSubtitle}>
+              {plannedSubsForPeriod.filter((s) => s.executed).length}/
+              {plannedSubsForPeriod.length} executed this period
+            </Text>
+          </View>
+          <View style={styles.subActionBtnsRow}>
+            <Pressable
+              style={styles.addLiveSubBtn}
+              onPress={() => {
+                setLiveSubOffId('');
+                setLiveSubOnId('');
+                setCustomLiveSubModalOpen(true);
+              }}
+            >
+              <Text style={styles.addLiveSubBtnText}>⚡ Sub Now (Custom)</Text>
+            </Pressable>
+            <Pressable
+              style={styles.injurySubBtn}
+              onPress={() => {
+                setDepartPlayerId('');
+                setDepartureModalOpen(true);
+              }}
+            >
+              <Text style={styles.injurySubBtnText}>🚑 Injury / Call-Off</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {plannedSubsForPeriod.map((sub) => {
+          const offPlayer = playerMap.get(sub.offPlayerId);
+          const onPlayer = playerMap.get(sub.onPlayerId);
+          const isDue = elapsedSeconds >= sub.targetMinute * 60 && !sub.executed;
+
+          return (
+            <View
+              key={sub.id}
+              style={[
+                styles.subItemCard,
+                isDue && styles.subItemCardDue,
+                sub.executed && styles.subItemCardDone,
+              ]}
+            >
+              <View style={styles.subInfo}>
+                <View style={[styles.subMinuteBadgeBox, isDue && styles.subMinuteBadgeBoxDue]}>
+                  <Text style={[styles.subMinuteBadge, isDue && styles.subMinuteBadgeDue]}>
+                    {sub.targetMinute}&apos;
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.subOnText}>
+                    🟢 ON: #{onPlayer?.squadNumber ?? '-'} {onPlayer?.name || sub.onPlayerId}
+                  </Text>
+                  <Text style={styles.subOffText}>
+                    🔴 OFF: #{offPlayer?.squadNumber ?? '-'} {offPlayer?.name || sub.offPlayerId} (
+                    {sub.position})
+                  </Text>
+                </View>
+              </View>
+
               <Pressable
-                onPress={() => handleTapPlayerNode({ type: selectedSwapSource.type, playerId: selectedSwapSource.playerId })}
-                style={styles.floatingCloseBtn}
+                disabled={sub.executed}
+                onPress={() => executePlannedSub(sub)}
+                style={[styles.execSubBtn, sub.executed && styles.execSubBtnDone]}
               >
-                <Text style={styles.floatingCloseText}>✕</Text>
+                <Text
+                  style={[
+                    styles.execSubBtnText,
+                    sub.executed && styles.execSubBtnTextDone,
+                  ]}
+                >
+                  {sub.executed ? '✓ Done' : '⚡ Sub Now'}
+                </Text>
               </Pressable>
             </View>
-            <View style={styles.selectedToolbarBtns}>
+          );
+        })}
+
+        {plannedSubsForPeriod.length === 0 && (
+          <View style={styles.emptySubsBox}>
+            <Text style={styles.emptySubText}>
+              No rolling substitutions scheduled for Period {activePeriod}.
+            </Text>
+            <View style={styles.emptySubActions}>
               <Pressable
-                style={styles.toolbarBtn}
-                onPress={() =>
-                  toggleFixedPlayerPosition(
-                    selectedSwapSource.playerId,
-                    selectedSwapSource.position
-                  )
-                }
+                style={styles.emptySubWebBtn}
+                onPress={() => openWebPlanner()}
               >
-                <Text style={styles.toolbarBtnText}>
-                  {fixedMap[selectedSwapSource.playerId]
-                    ? `🔓 Unlock (${fixedMap[selectedSwapSource.playerId]})`
-                    : `🔒 Lock (${selectedSwapSource.position || 'GK'})`}
-                </Text>
+                <Text style={styles.emptySubWebBtnText}>🌐 Open Web Sub Scheduler</Text>
               </Pressable>
               <Pressable
-                style={styles.toolbarBtn}
-                onPress={() => setMatchCaptain(selectedSwapSource.playerId)}
+                style={styles.emptySubQuickBtn}
+                onPress={openQuickSubScheduler}
               >
-                <Text style={styles.toolbarBtnText}>
-                  {activeFixture.captainId === selectedSwapSource.playerId
-                    ? '© Clear Captain'
-                    : '© Make Captain'}
-                </Text>
+                <Text style={styles.emptySubQuickBtnText}>⏱️ Quick Sub Scheduler</Text>
               </Pressable>
             </View>
           </View>
         )}
-
-        {(() => {
-          const formationPositions = activeFormation.positions || [];
-          const onPitchList = currentLineup?.onPitch || [];
-          const matchedPlayerIds = new Set<string>();
-          const directAssignments = formationPositions.map((pos) => {
-            const match = onPitchList.find(
-              (op) => op.position === pos.code && !matchedPlayerIds.has(op.playerId)
-            );
-            if (match?.playerId) {
-              matchedPlayerIds.add(match.playerId);
-            }
-            return match;
-          });
-          const remainingOnPitch = onPitchList.filter(
-            (op) => op.playerId && !matchedPlayerIds.has(op.playerId)
-          );
-          let fallbackIdx = 0;
-
-          return formationPositions.map((pos, idx) => {
-            const assignment =
-              directAssignments[idx] ||
-              (fallbackIdx < remainingOnPitch.length
-                ? remainingOnPitch[fallbackIdx++]
-                : undefined);
-            const player = assignment ? playerMap.get(assignment.playerId) : undefined;
-            const isSelected =
-              selectedSwapSource?.type === 'pitch' &&
-              selectedSwapSource.playerId === assignment?.playerId;
-            const isLocked = assignment?.playerId && Boolean(fixedMap[assignment.playerId]);
-            const isCaptain =
-              assignment?.playerId && activeFixture.captainId === assignment.playerId;
-
-            return (
-              <Pressable
-                key={pos.code}
-                onPress={() => {
-                  if (assignment?.playerId) {
-                    handleTapPlayerNode({
-                      type: 'pitch',
-                      playerId: assignment.playerId,
-                      position: assignment.position || pos.code,
-                    });
-                  }
-                }}
-                style={[
-                  styles.playerNode,
-                  {
-                    left: `${pos.x}%`,
-                    top: `${pos.y}%`,
-                  },
-                  isSelected && styles.playerNodeSelected,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.positionBadge,
-                    pos.code === 'GK' && styles.gkBadge,
-                  ]}
-                >
-                  <Text style={styles.positionBadgeText}>
-                    {isLocked ? '🔒 ' : ''}
-                    {pos.code}
-                    {isCaptain ? ' ©' : ''}
-                  </Text>
-                </View>
-                <Text style={styles.playerNodeName} numberOfLines={1}>
-                  {player
-                    ? `${player.squadNumber ? `#${player.squadNumber} ` : ''}${(
-                        player.name || 'Player'
-                      ).split(' ')[0]}`
-                    : 'Empty'}
-                </Text>
-              </Pressable>
-            );
-          });
-        })()}
       </View>
 
-      {/* Bench Players Card */}
-      <View style={[styles.benchCard, sunlightMode && styles.cardSunlight]}>
-        <View style={styles.benchHeader}>
-          <Text style={[styles.benchTitle, sunlightMode && styles.textSunlight]}>
+      {/* Collapsible Read-Only Starting Lineup & Bench Preview */}
+      <View style={[styles.previewCard, sunlightMode && styles.cardSunlight]}>
+        <View style={styles.previewHeaderRow}>
+          <View>
+            <Text style={styles.sectionTitle}>
+              📋 Period {activePeriod} Lineup & Bench Preview
+            </Text>
+            <Text style={styles.sectionSubtitle}>
+              Formation: {activeFormation.name} • Read-only touchline reference
+            </Text>
+          </View>
+          <Pressable
+            style={styles.collapseBtn}
+            onPress={() => setShowPitchPreview((prev) => !prev)}
+          >
+            <Text style={styles.collapseBtnText}>
+              {showPitchPreview ? 'Hide Pitch ▲' : 'Show Pitch ▼'}
+            </Text>
+          </Pressable>
+        </View>
+
+        {showPitchPreview && (
+          <View style={[styles.pitchWrapper, sunlightMode && styles.pitchWrapperSunlight]}>
+            <Svg viewBox="0 0 100 130" style={styles.pitchSvg}>
+              <Rect
+                x="2"
+                y="2"
+                width="96"
+                height="126"
+                rx="4"
+                fill={sunlightMode ? '#064e3b' : '#065f46'}
+                stroke="#f8fafc"
+                strokeWidth="1.2"
+              />
+              <Line x1="2" y1="65" x2="98" y2="65" stroke="#f8fafc" strokeWidth="0.9" />
+              <Circle cx="50" cy="65" r="12" fill="none" stroke="#f8fafc" strokeWidth="0.9" />
+              <Rect
+                x="22"
+                y="2"
+                width="56"
+                height="18"
+                fill="none"
+                stroke="#f8fafc"
+                strokeWidth="0.9"
+              />
+              <Rect
+                x="22"
+                y="110"
+                width="56"
+                height="18"
+                fill="none"
+                stroke="#f8fafc"
+                strokeWidth="0.9"
+              />
+            </Svg>
+
+            {(() => {
+              const formationPositions = activeFormation.positions || [];
+              const onPitchList = currentLineup?.onPitch || [];
+              const matchedPlayerIds = new Set<string>();
+              const directAssignments = formationPositions.map((pos) => {
+                const match = onPitchList.find(
+                  (op) => op.position === pos.code && !matchedPlayerIds.has(op.playerId)
+                );
+                if (match?.playerId) {
+                  matchedPlayerIds.add(match.playerId);
+                }
+                return match;
+              });
+              const remainingOnPitch = onPitchList.filter(
+                (op) => op.playerId && !matchedPlayerIds.has(op.playerId)
+              );
+              let fallbackIdx = 0;
+
+              return formationPositions.map((pos, idx) => {
+                const assignment =
+                  directAssignments[idx] ||
+                  (fallbackIdx < remainingOnPitch.length
+                    ? remainingOnPitch[fallbackIdx++]
+                    : undefined);
+                const player = assignment ? playerMap.get(assignment.playerId) : undefined;
+                const isLocked =
+                  assignment?.playerId && Boolean(fixedMap[assignment.playerId]);
+                const isCaptain =
+                  assignment?.playerId && activeFixture.captainId === assignment.playerId;
+
+                return (
+                  <View
+                    key={pos.code}
+                    style={[
+                      styles.playerNode,
+                      {
+                        left: `${pos.x}%`,
+                        top: `${pos.y}%`,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.positionBadge,
+                        pos.code === 'GK' && styles.gkBadge,
+                      ]}
+                    >
+                      <Text style={styles.positionBadgeText}>
+                        {isLocked ? '🔒 ' : ''}
+                        {pos.code}
+                        {isCaptain ? ' ©' : ''}
+                      </Text>
+                    </View>
+                    <Text style={styles.playerNodeName} numberOfLines={1}>
+                      {player
+                        ? `${player.squadNumber ? `#${player.squadNumber} ` : ''}${(
+                            player.name || 'Player'
+                          ).split(' ')[0]}`
+                        : 'Empty'}
+                    </Text>
+                  </View>
+                );
+              });
+            })()}
+          </View>
+        )}
+
+        {/* Bench Pills (Read-Only Reference) */}
+        <View style={styles.benchSection}>
+          <Text style={styles.benchTitle}>
             Substitutes Bench (Period {activePeriod})
           </Text>
-          <Text style={styles.benchHint}>Tap player to swap onto pitch</Text>
-        </View>
-        <View style={styles.benchGrid}>
-          {(currentLineup?.bench || []).map((benchId) => {
-            const player = playerMap.get(benchId);
-            const isSelected =
-              selectedSwapSource?.type === 'bench' && selectedSwapSource.playerId === benchId;
-            return (
-              <Pressable
-                key={benchId}
-                onPress={() => handleTapPlayerNode({ type: 'bench', playerId: benchId })}
-                style={[styles.benchPill, isSelected && styles.benchPillSelected]}
-              >
-                <Text style={styles.benchSquadNum}>#{player?.squadNumber ?? '-'}</Text>
-                <Text style={styles.benchPlayerName}>{player?.name || benchId}</Text>
-              </Pressable>
-            );
-          })}
-          {(currentLineup?.bench || []).length === 0 && (
-            <Text style={styles.emptySubText}>
-              No substitutes on bench for Period {activePeriod}. Tap "⚡ Auto-Rotate" to generate lineups.
-            </Text>
-          )}
+          <View style={styles.benchGrid}>
+            {(currentLineup?.bench || []).map((benchId) => {
+              const player = playerMap.get(benchId);
+              return (
+                <View key={benchId} style={styles.benchPill}>
+                  <Text style={styles.benchSquadNum}>#{player?.squadNumber ?? '-'}</Text>
+                  <Text style={styles.benchPlayerName}>{player?.name || benchId}</Text>
+                </View>
+              );
+            })}
+            {(currentLineup?.bench || []).length === 0 && (
+              <Text style={styles.emptySubText}>
+                No substitutes on bench for Period {activePeriod}.
+              </Text>
+            )}
+          </View>
         </View>
       </View>
 
-      {/* Rested / Not in Matchday Squad */}
-      {restedPlayers.length > 0 && (
-        <View style={[styles.benchCard, sunlightMode && styles.cardSunlight]}>
-          <Text style={[styles.benchTitle, { marginBottom: 8 }]}>
-            Rested / Unavailable ({restedPlayers.length})
-          </Text>
-          <View style={styles.benchGrid}>
-            {restedPlayers.map((rp) => (
-              <Pressable
-                key={rp.id}
-                style={styles.restedPill}
-                onPress={() => togglePlayerInMatchSquad(rp.id)}
-              >
-                <Text style={styles.restedPillText}>+ {rp.name} (Add to Squad)</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      )}
+      {/* Post-Match & Sharing Actions */}
+      <Pressable
+        style={styles.completeMatchBtn}
+        onPress={() => {
+          setSelectedPotmIds(getFixturePotmIds(activeFixture));
+          setCompleteModalOpen(true);
+        }}
+      >
+        <Text style={styles.completeMatchBtnText}>
+          🏁 Complete Match & Award Player(s) of the Match
+        </Text>
+      </Pressable>
 
-      {/* Share & Export Bar */}
       <View style={styles.exportRow}>
         <Pressable style={styles.whatsappBtn} onPress={shareFixtureToWhatsApp}>
           <Text style={styles.exportBtnText}>💬 Share to WhatsApp</Text>
@@ -419,53 +580,250 @@ export default function PitchAndBenchScreen() {
         </Pressable>
       </View>
 
-      {/* MODAL 1: Rolling Substitution Scheduler */}
+      {/* MODAL 1: Live Ad-Hoc Custom Substitution */}
+      <Modal visible={customLiveSubModalOpen} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>⚡ Make Live Substitution Now</Text>
+            <Text style={styles.subHint}>
+              Select who comes OFF the pitch and who comes ON from the bench at minute{' '}
+              {Math.max(1, Math.floor(elapsedSeconds / 60))}&apos;:
+            </Text>
+
+            <Text style={styles.modalSectionLabel}>Player Coming OFF (Pitch):</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginVertical: 6 }}
+            >
+              {(currentLineup?.onPitch || []).map((op) => {
+                const p = playerMap.get(op.playerId);
+                const isSelected = liveSubOffId === op.playerId;
+                return (
+                  <Pressable
+                    key={op.playerId}
+                    style={[
+                      styles.playerChip,
+                      isSelected && {
+                        backgroundColor: '#ef4444',
+                        borderColor: '#b91c1c',
+                      },
+                    ]}
+                    onPress={() => setLiveSubOffId(op.playerId)}
+                  >
+                    <Text
+                      style={[
+                        styles.playerChipText,
+                        isSelected && { color: '#ffffff' },
+                      ]}
+                    >
+                      🔴 #{p?.squadNumber ?? '-'} {p?.name || op.playerId} ({op.position})
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <Text style={styles.modalSectionLabel}>Player Coming ON (Bench):</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginVertical: 6 }}
+            >
+              {(currentLineup?.bench || []).map((bid) => {
+                const p = playerMap.get(bid);
+                const isSelected = liveSubOnId === bid;
+                return (
+                  <Pressable
+                    key={bid}
+                    style={[
+                      styles.playerChip,
+                      isSelected && {
+                        backgroundColor: '#10b981',
+                        borderColor: '#059669',
+                      },
+                    ]}
+                    onPress={() => setLiveSubOnId(bid)}
+                  >
+                    <Text
+                      style={[
+                        styles.playerChipText,
+                        isSelected && { color: '#ffffff' },
+                      ]}
+                    >
+                      🟢 #{p?.squadNumber ?? '-'} {p?.name || bid}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <Pressable
+              disabled={!liveSubOffId || !liveSubOnId}
+              style={[
+                styles.finishConfirmBtn,
+                {
+                  marginTop: 14,
+                  backgroundColor:
+                    !liveSubOffId || !liveSubOnId ? '#334155' : '#10b981',
+                },
+              ]}
+              onPress={async () => {
+                if (!liveSubOffId || !liveSubOnId) return;
+                await executeImmediateCustomSub({
+                  offPlayerId: liveSubOffId,
+                  onPlayerId: liveSubOnId,
+                  period: activePeriod,
+                  minute: Math.max(1, Math.floor(elapsedSeconds / 60)),
+                });
+                setLiveSubOffId('');
+                setLiveSubOnId('');
+                setCustomLiveSubModalOpen(false);
+              }}
+            >
+              <Text style={styles.finishConfirmText}>
+                ⚡ Execute Substitution Immediately
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.cancelBtn}
+              onPress={() => setCustomLiveSubModalOpen(false)}
+            >
+              <Text style={styles.cancelBtnText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL 2: Early Departure / Injury Call-Off Rebalancer */}
+      <Modal visible={departureModalOpen} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>🚑 Early Departure / Injury Rebalancer</Text>
+            <Text style={styles.subHint}>
+              Select the player who left injured or called off in Period {activePeriod}.
+              SubShuffle will automatically rebalance the remaining periods.
+            </Text>
+
+            <View style={[styles.pillGrid, { marginTop: 6 }]}>
+              {(['injured', 'left_early', 'unwell'] as const).map((r) => (
+                <Pressable
+                  key={r}
+                  style={[
+                    styles.playerChip,
+                    departReason === r && styles.playerChipSelected,
+                  ]}
+                  onPress={() => setDepartReason(r)}
+                >
+                  <Text style={styles.playerChipText}>
+                    {r === 'injured'
+                      ? '🩹 Injured'
+                      : r === 'left_early'
+                      ? '🚗 Left Early'
+                      : '🤒 Unwell'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <ScrollView style={{ maxHeight: 240, marginVertical: 8 }}>
+              {selectedIds.map((pid) => {
+                const p = playerMap.get(pid);
+                if (!p) return null;
+                const active = departPlayerId === pid;
+                return (
+                  <Pressable
+                    key={pid}
+                    style={[
+                      styles.departSelectRow,
+                      active && styles.departSelectRowActive,
+                    ]}
+                    onPress={() => setDepartPlayerId(pid)}
+                  >
+                    <Text style={styles.departSelectName}>
+                      #{p.squadNumber ?? '-'} {p.name}
+                    </Text>
+                    <Text style={styles.departSelectCheck}>
+                      {active ? '🔴 Selected' : 'Select'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <Pressable
+              disabled={!departPlayerId}
+              style={[
+                styles.finishConfirmBtn,
+                !departPlayerId && { backgroundColor: '#334155' },
+              ]}
+              onPress={async () => {
+                if (!departPlayerId) return;
+                await triggerEarlyDeparture(
+                  departPlayerId,
+                  activePeriod,
+                  departReason,
+                  undefined,
+                  Math.max(1, Math.floor(elapsedSeconds / 60))
+                );
+                setDepartPlayerId('');
+                setDepartureModalOpen(false);
+              }}
+            >
+              <Text style={styles.finishConfirmText}>
+                🚑 Remove Player & Rebalance Lineup
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.cancelBtn}
+              onPress={() => setDepartureModalOpen(false)}
+            >
+              <Text style={styles.cancelBtnText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL 3: Quick Sub Scheduler Fallback */}
       <Modal visible={subSchedulerOpen} transparent animationType="slide">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>⏱️ Rolling Substitution Scheduler</Text>
-            <ScrollView style={{ maxHeight: 460 }}>
-              <Text style={styles.sectionLabel}>Sub Interval (Minutes)</Text>
-              <View style={styles.optionRow}>
+            <Text style={styles.modalTitle}>⏱️ Quick Touchline Sub Scheduler</Text>
+            <ScrollView style={{ maxHeight: 380 }}>
+              <Text style={styles.modalSectionLabel}>Sub Interval (Minutes)</Text>
+              <View style={styles.pillGrid}>
                 {[5, 8, 10, 12, 15].map((min) => (
                   <Pressable
                     key={min}
-                    style={[styles.optionChip, subInterval === min && styles.optionChipActive]}
+                    style={[
+                      styles.playerChip,
+                      subInterval === min && styles.playerChipSelected,
+                    ]}
                     onPress={() =>
                       recalculateSuggestedSubs(min, subsPerWindow, everyoneRestsOnce)
                     }
                   >
-                    <Text
-                      style={[
-                        styles.optionChipText,
-                        subInterval === min && styles.optionChipTextActive,
-                      ]}
-                    >
-                      Every {min}m
-                    </Text>
+                    <Text style={styles.playerChipText}>Every {min}m</Text>
                   </Pressable>
                 ))}
               </View>
 
-              <Text style={styles.sectionLabel}>Players Swapped per Window</Text>
-              <View style={styles.optionRow}>
+              <Text style={styles.modalSectionLabel}>Players Swapped per Window</Text>
+              <View style={styles.pillGrid}>
                 {(['auto', 1, 2, 3, 'all_bench'] as SubsPerWindowOption[]).map((opt) => (
                   <Pressable
                     key={String(opt)}
                     style={[
-                      styles.optionChip,
-                      subsPerWindow === opt && styles.optionChipActive,
+                      styles.playerChip,
+                      subsPerWindow === opt && styles.playerChipSelected,
                     ]}
                     onPress={() =>
                       recalculateSuggestedSubs(subInterval, opt, everyoneRestsOnce)
                     }
                   >
-                    <Text
-                      style={[
-                        styles.optionChipText,
-                        subsPerWindow === opt && styles.optionChipTextActive,
-                      ]}
-                    >
+                    <Text style={styles.playerChipText}>
                       {opt === 'auto'
                         ? 'Auto'
                         : opt === 'all_bench'
@@ -476,27 +834,15 @@ export default function PitchAndBenchScreen() {
                 ))}
               </View>
 
-              <Pressable
-                style={[styles.toggleRow, everyoneRestsOnce && styles.toggleRowActive]}
-                onPress={() =>
-                  recalculateSuggestedSubs(subInterval, subsPerWindow, !everyoneRestsOnce)
-                }
-              >
-                <Text style={styles.toggleRowText}>
-                  {everyoneRestsOnce ? '✅' : '⬜'} Enforce "Everyone Rests At Least Once"
-                </Text>
-              </Pressable>
-
-              <Text style={styles.sectionLabel}>
-                Suggested Multi-Window Plan ({suggestedPlans.length} windows)
-              </Text>
               {loadingSubs ? (
-                <Text style={styles.emptySubText}>Calculating optimal rolling substitutions...</Text>
+                <Text style={styles.emptySubText}>
+                  Calculating optimal rolling substitutions...
+                </Text>
               ) : (
                 suggestedPlans.map((plan, idx) => (
                   <View key={idx} style={styles.planWindowCard}>
                     <Text style={styles.planWindowHeader}>
-                      Period {plan.period} • Minute {plan.periodMinute}&apos; (Match {plan.minuteMark}&apos;)
+                      Period {plan.period} • Minute {plan.periodMinute}&apos;
                     </Text>
                     {(plan.swaps || []).map((sw, sIdx) => (
                       <Text key={sIdx} style={styles.planSwapRow}>
@@ -506,338 +852,100 @@ export default function PitchAndBenchScreen() {
                   </View>
                 ))
               )}
-
-              <Pressable
-                style={styles.applyPlanBtn}
-                onPress={async () => {
-                  await applySuggestedPlansToSchedule(suggestedPlans);
-                  setSubSchedulerOpen(false);
-                }}
-              >
-                <Text style={styles.applyPlanBtnText}>
-                  ✅ Apply & Sync Plan to Live Match ({suggestedPlans.reduce((a, p) => a + (p.swaps || []).length, 0)} subs)
-                </Text>
-              </Pressable>
-
-              {/* Existing Scheduled Subs & Custom Builder */}
-              <Text style={[styles.sectionLabel, { marginTop: 16 }]}>
-                Active Scheduled Subs ({plannedSubs.length})
-              </Text>
-              {plannedSubs.map((ps) => (
-                <View key={ps.id} style={styles.activeSubRow}>
-                  <Text style={styles.activeSubText}>
-                    P{ps.period} {ps.targetMinute}&apos;: {playerMap.get(ps.onPlayerId)?.name || 'ON'}{' '}
-                    ⇄ {playerMap.get(ps.offPlayerId)?.name || 'OFF'} ({ps.position})
-                  </Text>
-                  <Pressable onPress={() => removeScheduledSub(ps.id)}>
-                    <Text style={styles.removeSubBtn}>✕</Text>
-                  </Pressable>
-                </View>
-              ))}
-
-              <Text style={[styles.sectionLabel, { marginTop: 14 }]}>
-                + Add Custom Scheduled Sub (Period {activePeriod})
-              </Text>
-              <View style={styles.customSubBox}>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Minute in Period (e.g. 12)"
-                  placeholderTextColor="#64748b"
-                  keyboardType="numeric"
-                  value={customSubMinute}
-                  onChangeText={setCustomSubMinute}
-                />
-                <Text style={styles.smallHint}>Select Player Coming OFF (On Pitch):</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 4 }}>
-                  {(currentLineup?.onPitch || []).map((op) => {
-                    const p = playerMap.get(op.playerId);
-                    return (
-                      <Pressable
-                        key={op.playerId}
-                        style={[
-                          styles.miniPlayerChip,
-                          customOffId === op.playerId && styles.miniPlayerChipOff,
-                        ]}
-                        onPress={() => setCustomOffId(op.playerId)}
-                      >
-                        <Text style={styles.miniPlayerChipText}>
-                          {p?.name || op.playerId} ({op.position})
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-                <Text style={styles.smallHint}>Select Player Coming ON (Bench):</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 4 }}>
-                  {(currentLineup?.bench || []).map((bid) => {
-                    const p = playerMap.get(bid);
-                    return (
-                      <Pressable
-                        key={bid}
-                        style={[
-                          styles.miniPlayerChip,
-                          customOnId === bid && styles.miniPlayerChipOn,
-                        ]}
-                        onPress={() => setCustomOnId(bid)}
-                      >
-                        <Text style={styles.miniPlayerChipText}>{p?.name || bid}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-                <Pressable
-                  style={styles.addCustomSubBtn}
-                  onPress={async () => {
-                    if (!customOffId || !customOnId) return;
-                    const min = parseInt(customSubMinute, 10) || 10;
-                    const offSlot = currentLineup?.onPitch.find(
-                      (op) => op.playerId === customOffId
-                    );
-                    const periodDur =
-                      activeFixture.periodDurationMinutes ||
-                      activeTeam.settings.periodDurationMinutes ||
-                      25;
-                    await addCustomScheduledSub({
-                      period: activePeriod,
-                      targetMinute: min,
-                      matchMinute: (activePeriod - 1) * periodDur + min,
-                      offPlayerId: customOffId,
-                      onPlayerId: customOnId,
-                      position: offSlot?.position || 'CM',
-                      executed: false,
-                    });
-                    setCustomOffId('');
-                    setCustomOnId('');
-                  }}
-                >
-                  <Text style={styles.addCustomSubBtnText}>+ Add Custom Sub</Text>
-                </Pressable>
-              </View>
-            </ScrollView>
-
-            <Pressable style={styles.modalCloseBtn} onPress={() => setSubSchedulerOpen(false)}>
-              <Text style={styles.modalCloseText}>Close</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-
-      {/* MODAL: Direct Custom Substitution Builder */}
-      <Modal visible={customSubModalOpen} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>➕ Create Custom Substitution</Text>
-            <Text style={styles.smallHint}>
-              Schedule a specific player swap for Period {activePeriod} at an exact minute mark:
-            </Text>
-
-            <Text style={[styles.sectionLabel, { marginTop: 12 }]}>Minute in Period</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Minute (e.g. 10)"
-              placeholderTextColor="#64748b"
-              keyboardType="numeric"
-              value={customSubMinute}
-              onChangeText={setCustomSubMinute}
-            />
-
-            <Text style={styles.smallHint}>Select Player Coming OFF (Currently on pitch):</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 6 }}>
-              {(currentLineup?.onPitch || []).map((op) => {
-                const p = playerMap.get(op.playerId);
-                const isSelected = customOffId === op.playerId;
-                return (
-                  <Pressable
-                    key={op.playerId}
-                    style={[
-                      styles.miniPlayerChip,
-                      isSelected && styles.miniPlayerChipOff,
-                    ]}
-                    onPress={() => setCustomOffId(op.playerId)}
-                  >
-                    <Text style={styles.miniPlayerChipText}>
-                      🔴 #{p?.squadNumber ?? '-'} {p?.name || op.playerId} ({op.position})
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            <Text style={styles.smallHint}>Select Player Coming ON (Substitutes bench):</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 6 }}>
-              {(currentLineup?.bench || []).map((bid) => {
-                const p = playerMap.get(bid);
-                const isSelected = customOnId === bid;
-                return (
-                  <Pressable
-                    key={bid}
-                    style={[
-                      styles.miniPlayerChip,
-                      isSelected && styles.miniPlayerChipOn,
-                    ]}
-                    onPress={() => setCustomOnId(bid)}
-                  >
-                    <Text style={styles.miniPlayerChipText}>
-                      🟢 #{p?.squadNumber ?? '-'} {p?.name || bid}
-                    </Text>
-                  </Pressable>
-                );
-              })}
             </ScrollView>
 
             <Pressable
-              style={[
-                styles.applyPlanBtn,
-                (!customOffId || !customOnId) && { opacity: 0.5 },
-              ]}
-              disabled={!customOffId || !customOnId}
+              style={[styles.finishConfirmBtn, { marginTop: 10 }]}
               onPress={async () => {
-                if (!customOffId || !customOnId) return;
-                const min = parseInt(customSubMinute, 10) || 10;
-                const offSlot = currentLineup?.onPitch.find(
-                  (op) => op.playerId === customOffId
-                );
-                const periodDur =
-                  activeFixture.periodDurationMinutes ||
-                  activeTeam.settings.periodDurationMinutes ||
-                  25;
-                await addCustomScheduledSub({
-                  period: activePeriod,
-                  targetMinute: min,
-                  matchMinute: (activePeriod - 1) * periodDur + min,
-                  offPlayerId: customOffId,
-                  onPlayerId: customOnId,
-                  position: offSlot?.position || 'CM',
-                  executed: false,
-                });
-                setCustomOffId('');
-                setCustomOnId('');
-                setCustomSubModalOpen(false);
+                await applySuggestedPlansToSchedule(suggestedPlans);
+                setSubSchedulerOpen(false);
               }}
             >
-              <Text style={styles.applyPlanBtnText}>
-                ✅ Add to Match Schedule ({customSubMinute}&apos;)
+              <Text style={styles.finishConfirmText}>
+                ✅ Apply Plan ({suggestedPlans.reduce((a, p) => a + (p.swaps || []).length, 0)} subs)
               </Text>
             </Pressable>
-
-            <Pressable style={styles.modalCloseBtn} onPress={() => setCustomSubModalOpen(false)}>
-              <Text style={styles.modalCloseText}>Cancel</Text>
+            <Pressable
+              style={styles.cancelBtn}
+              onPress={() => setSubSchedulerOpen(false)}
+            >
+              <Text style={styles.cancelBtnText}>Close</Text>
             </Pressable>
           </View>
         </View>
       </Modal>
 
-      {/* MODAL 2: Matchday Squad Selector */}
-      <Modal visible={squadModalOpen} transparent animationType="slide">
+      {/* MODAL 4: Goal Scorer Attribution */}
+      <Modal visible={goalScorerModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>⚽ Who Scored the Goal?</Text>
+            <View style={styles.pillGrid}>
+              {players.map((p) => (
+                <Pressable
+                  key={p.id}
+                  style={styles.playerChip}
+                  onPress={() => attributeGoalToPlayer(p)}
+                >
+                  <Text style={styles.playerChipText}>
+                    #{p.squadNumber ?? '-'} {p.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              style={styles.cancelBtn}
+              onPress={() => setGoalScorerModalOpen(false)}
+            >
+              <Text style={styles.cancelBtnText}>Skip Scorer Attribution</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL 5: Complete Match & Award Joint POTM */}
+      <Modal visible={completeModalOpen} transparent animationType="slide">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
-              📋 Select Matchday Squad ({selectedIds.length} Selected)
+              🏁 Full Time ({homeScore} - {awayScore}) — Award POTM
             </Text>
-            <ScrollView style={{ maxHeight: 380 }}>
+            <Text style={styles.subHint}>
+              Select one or multiple joint Players of the Match:
+            </Text>
+            <View style={styles.pillGrid}>
               {players.map((p) => {
-                const isSelected = selectedIds.includes(p.id);
-                const isUnavailable = (p.unavailableDates || []).includes(activeFixture.date);
+                const selected = selectedPotmIds.includes(p.id);
                 return (
                   <Pressable
                     key={p.id}
-                    style={[styles.squadSelectRow, isSelected && styles.squadSelectRowActive]}
-                    onPress={() => togglePlayerInMatchSquad(p.id)}
+                    style={[styles.playerChip, selected && styles.playerChipSelected]}
+                    onPress={() =>
+                      setSelectedPotmIds((prev) =>
+                        prev.includes(p.id)
+                          ? prev.filter((id) => id !== p.id)
+                          : [...prev, p.id]
+                      )
+                    }
                   >
-                    <View>
-                      <Text style={styles.squadSelectName}>
-                        #{p.squadNumber ?? '-'} {p.name}
-                      </Text>
-                      <Text style={styles.squadSelectSub}>
-                        {(p.preferredPositions || ['Midfield']).join(', ')}
-                        {isUnavailable ? ' • ⚠️ Marked Unavailable for this date' : ''}
-                      </Text>
-                    </View>
-                    <Text style={styles.squadSelectCheck}>{isSelected ? '✅ In Squad' : '⬜ Rested'}</Text>
+                    <Text style={styles.playerChipText}>
+                      {selected ? '🏆 ' : ''}
+                      {p.name}
+                    </Text>
                   </Pressable>
                 );
               })}
-            </ScrollView>
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-              <Pressable
-                style={[styles.applyPlanBtn, { flex: 1, marginTop: 0 }]}
-                onPress={async () => {
-                  setSquadModalOpen(false);
-                  await autoRotateLineup(selectedIds);
-                }}
-              >
-                <Text style={styles.applyPlanBtnText}>⚡ Save & Auto-Rotate</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.modalCloseBtn, { flex: 1, marginTop: 0 }]}
-                onPress={() => setSquadModalOpen(false)}
-              >
-                <Text style={styles.modalCloseText}>Done</Text>
-              </Pressable>
             </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* MODAL 3: Late Call-Off / Early Departure Rebalancer */}
-      <Modal visible={departureModalOpen} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>🚑 Early Departure / Call-Off Rebalancer</Text>
-            <Text style={styles.smallHint}>
-              Select the player who called off or left injured in Period {activePeriod}. SubShuffle
-              will automatically rebalance the remaining periods.
-            </Text>
-            <View style={[styles.optionRow, { marginTop: 10 }]}>
-              {(['injured', 'left_early', 'unwell'] as const).map((r) => (
-                <Pressable
-                  key={r}
-                  style={[styles.optionChip, departReason === r && styles.optionChipActive]}
-                  onPress={() => setDepartReason(r)}
-                >
-                  <Text
-                    style={[
-                      styles.optionChipText,
-                      departReason === r && styles.optionChipTextActive,
-                    ]}
-                  >
-                    {r === 'injured' ? '🚑 Injured' : r === 'left_early' ? '🚗 Left Early' : '🤒 Unwell'}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <ScrollView style={{ maxHeight: 260, marginTop: 8 }}>
-              {players
-                .filter((p) => selectedIds.includes(p.id))
-                .map((p) => (
-                  <Pressable
-                    key={p.id}
-                    style={[
-                      styles.squadSelectRow,
-                      departPlayerId === p.id && styles.squadSelectRowActive,
-                    ]}
-                    onPress={() => setDepartPlayerId(p.id)}
-                  >
-                    <Text style={styles.squadSelectName}>
-                      #{p.squadNumber ?? '-'} {p.name}
-                    </Text>
-                    {departPlayerId === p.id && <Text style={styles.squadSelectCheck}>✓</Text>}
-                  </Pressable>
-                ))}
-            </ScrollView>
-            <Pressable
-              style={styles.applyPlanBtn}
-              onPress={async () => {
-                if (!departPlayerId) return;
-                await triggerEarlyDeparture(departPlayerId, activePeriod, departReason);
-                setDepartPlayerId('');
-                setDepartureModalOpen(false);
-              }}
-            >
-              <Text style={styles.applyPlanBtnText}>⚡ Rebalance Remaining Periods</Text>
+            <Pressable style={styles.finishConfirmBtn} onPress={handleFinishMatch}>
+              <Text style={styles.finishConfirmText}>
+                ✅ Save Final Result, POTM & Player Minutes
+              </Text>
             </Pressable>
-            <Pressable style={styles.modalCloseBtn} onPress={() => setDepartureModalOpen(false)}>
-              <Text style={styles.modalCloseText}>Cancel</Text>
+            <Pressable
+              style={styles.cancelBtn}
+              onPress={() => setCompleteModalOpen(false)}
+            >
+              <Text style={styles.cancelBtnText}>Cancel</Text>
             </Pressable>
           </View>
         </View>
@@ -857,207 +965,435 @@ const styles = StyleSheet.create({
   content: {
     padding: 12,
     paddingTop: 46,
-    paddingBottom: 32,
+    paddingBottom: 36,
   },
-  quickActionRow: {
+  cardSunlight: {
+    backgroundColor: '#020617',
+    borderColor: '#f8fafc',
+  },
+  webHandoffBanner: {
     flexDirection: 'row',
-    gap: 6,
-    marginBottom: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0f172a',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    marginBottom: 12,
+    gap: 10,
   },
-  primaryActionBtn: {
+  webHandoffTextCol: {
     flex: 1,
-    backgroundColor: '#10b981',
-    paddingVertical: 11,
+  },
+  webHandoffTitle: {
+    color: '#e2e8f0',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  webHandoffSub: {
+    color: '#94a3b8',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  webHandoffActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  webLaunchBtn: {
+    backgroundColor: '#0284c7',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
+  webLaunchBtnText: {
+    color: '#f8fafc',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  webSyncBtn: {
+    backgroundColor: '#1e293b',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  webSyncBtnText: {
+    color: '#38bdf8',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  periodRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  periodPill: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+    paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#1e293b',
   },
-  primaryActionText: {
+  periodPillActive: {
+    backgroundColor: '#064e3b',
+    borderColor: '#10b981',
+  },
+  periodPillText: {
+    color: '#94a3b8',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  periodPillTextActive: {
+    color: '#10b981',
+    fontWeight: '900',
+  },
+  timerCard: {
+    backgroundColor: '#0f172a',
+    borderRadius: 18,
+    padding: 18,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: '#1e293b',
+    marginBottom: 12,
+  },
+  periodLabel: {
+    color: '#38bdf8',
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  stopwatchDigits: {
+    color: '#f8fafc',
+    fontSize: 58,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+    marginVertical: 4,
+  },
+  alarmStatusBanner: {
+    backgroundColor: '#064e3b',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    marginBottom: 12,
+  },
+  alarmStatusBannerIdle: {
+    backgroundColor: '#1e293b',
+  },
+  alarmStatusText: {
+    color: '#a7f3d0',
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  alarmStatusTextIdle: {
+    color: '#94a3b8',
+  },
+  timerControls: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+  },
+  mainTimerBtn: {
+    flex: 1,
+    backgroundColor: '#10b981',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  pauseTimerBtn: {
+    backgroundColor: '#f59e0b',
+  },
+  mainTimerBtnText: {
+    color: '#022c22',
+    fontWeight: '900',
+    fontSize: 15,
+  },
+  resetBtn: {
+    backgroundColor: '#1e293b',
+    paddingHorizontal: 18,
+    justifyContent: 'center',
+    borderRadius: 12,
+  },
+  resetBtnText: {
+    color: '#cbd5e1',
+    fontWeight: '800',
+  },
+  scoreboardCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    marginBottom: 12,
+  },
+  scoreCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  scoreTeamName: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '800',
+    marginBottom: 6,
+  },
+  scoreControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  scoreBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    backgroundColor: '#1e293b',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scoreBtnText: {
+    color: '#cbd5e1',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  scoreBtnAdd: {
+    width: 36,
+    height: 36,
+    borderRadius: 9,
+    backgroundColor: '#10b981',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scoreBtnAddText: {
+    color: '#022c22',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  scoreNumber: {
+    color: '#f8fafc',
+    fontSize: 28,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  scoreVs: {
+    color: '#64748b',
+    fontSize: 24,
+    fontWeight: '900',
+    paddingHorizontal: 8,
+  },
+  subsCard: {
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    marginBottom: 12,
+  },
+  subsSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  sectionTitle: {
+    color: '#f8fafc',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  sectionSubtitle: {
+    color: '#94a3b8',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  subActionBtnsRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  addLiveSubBtn: {
+    backgroundColor: '#3b82f6',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+  },
+  addLiveSubBtnText: {
+    color: '#ffffff',
+    fontWeight: '900',
+    fontSize: 11,
+  },
+  injurySubBtn: {
+    backgroundColor: '#1e293b',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  injurySubBtnText: {
+    color: '#fca5a5',
+    fontWeight: '800',
+    fontSize: 11,
+  },
+  subItemCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#020617',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#1e293b',
+    marginBottom: 8,
+    gap: 10,
+  },
+  subItemCardDue: {
+    borderColor: '#f59e0b',
+    backgroundColor: '#451a03',
+  },
+  subItemCardDone: {
+    opacity: 0.55,
+  },
+  subInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  subMinuteBadgeBox: {
+    backgroundColor: '#0f172a',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  subMinuteBadgeBoxDue: {
+    backgroundColor: '#78350f',
+    borderColor: '#fbbf24',
+  },
+  subMinuteBadge: {
+    color: '#38bdf8',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  subMinuteBadgeDue: {
+    color: '#fde68a',
+  },
+  subOnText: {
+    color: '#4ade80',
+    fontWeight: '800',
+    fontSize: 13,
+  },
+  subOffText: {
+    color: '#f87171',
+    fontWeight: '700',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  execSubBtn: {
+    backgroundColor: '#10b981',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  execSubBtnDone: {
+    backgroundColor: '#334155',
+  },
+  execSubBtnText: {
     color: '#022c22',
     fontWeight: '900',
     fontSize: 12,
   },
-  secondaryActionBtn: {
-    flex: 1.1,
+  execSubBtnTextDone: {
+    color: '#cbd5e1',
+  },
+  emptySubsBox: {
+    backgroundColor: '#020617',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+  },
+  emptySubText: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontStyle: 'italic',
+  },
+  emptySubActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  emptySubWebBtn: {
+    backgroundColor: '#0284c7',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 9,
+  },
+  emptySubWebBtnText: {
+    color: '#f8fafc',
+    fontWeight: '900',
+    fontSize: 12,
+  },
+  emptySubQuickBtn: {
     backgroundColor: '#1e293b',
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 9,
     borderWidth: 1,
     borderColor: '#334155',
   },
-  secondaryActionText: {
+  emptySubQuickBtnText: {
     color: '#e2e8f0',
     fontWeight: '800',
     fontSize: 12,
   },
-  customSubActionBtn: {
-    flex: 1.1,
-    backgroundColor: '#3b82f6',
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  customSubActionText: {
-    color: '#ffffff',
-    fontWeight: '900',
-    fontSize: 12,
-  },
-  liveLaunchBtn: {
-    flex: 1,
-    backgroundColor: '#0284c7',
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  liveLaunchText: {
-    color: '#f8fafc',
-    fontWeight: '900',
-    fontSize: 12,
-  },
-  subActionRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 10,
-  },
-  chipBtn: {
+  previewCard: {
     backgroundColor: '#0f172a',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
+    borderRadius: 16,
+    padding: 14,
     borderWidth: 1,
     borderColor: '#1e293b',
+    marginBottom: 12,
   },
-  chipBtnText: {
-    color: '#cbd5e1',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  formationScroll: {
-    marginBottom: 10,
-  },
-  formationChip: {
-    backgroundColor: '#0f172a',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-  },
-  formationChipActive: {
-    backgroundColor: '#064e3b',
-    borderColor: '#10b981',
-  },
-  formationChipText: {
-    color: '#94a3b8',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  formationChipTextActive: {
-    color: '#10b981',
-    fontWeight: '900',
-  },
-  periodBar: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 10,
-  },
-  periodTab: {
-    flex: 1,
-    backgroundColor: '#0f172a',
-    paddingVertical: 9,
-    borderRadius: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-  },
-  periodTabActive: {
-    backgroundColor: '#10b981',
-    borderColor: '#10b981',
-  },
-  periodTabText: {
-    color: '#94a3b8',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  periodTabTextActive: {
-    color: '#022c22',
-    fontWeight: '900',
-  },
-  selectedToolbar: {
-    backgroundColor: '#451a03',
-    borderWidth: 1,
-    borderColor: '#f59e0b',
-    borderRadius: 12,
-    padding: 10,
-    marginBottom: 10,
-  },
-  selectedToolbarTitle: {
-    color: '#fde68a',
-    fontSize: 12,
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  selectedToolbarBtns: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  floatingSelectedToolbar: {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    right: 8,
-    zIndex: 99,
-    elevation: 10,
-    backgroundColor: 'rgba(69, 26, 3, 0.95)',
-    borderWidth: 1.5,
-    borderColor: '#f59e0b',
-    borderRadius: 12,
-    padding: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-  },
-  floatingToolbarHeader: {
+  previewHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: 10,
   },
-  floatingCloseBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#78350f',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  floatingCloseText: {
-    color: '#fde68a',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  toolbarBtn: {
-    backgroundColor: '#0f172a',
+  collapseBtn: {
+    backgroundColor: '#1e293b',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
   },
-  toolbarBtnText: {
-    color: '#f8fafc',
+  collapseBtnText: {
+    color: '#38bdf8',
     fontSize: 11,
     fontWeight: '800',
   },
   pitchWrapper: {
     width: '100%',
     aspectRatio: 100 / 130,
-    borderRadius: 16,
+    backgroundColor: '#065f46',
+    borderRadius: 14,
     overflow: 'hidden',
     position: 'relative',
     marginBottom: 12,
+    borderWidth: 1.5,
+    borderColor: '#10b981',
   },
   pitchWrapperSunlight: {
-    borderWidth: 2,
+    backgroundColor: '#064e3b',
     borderColor: '#ffffff',
   },
   pitchSvg: {
@@ -1066,20 +1402,15 @@ const styles = StyleSheet.create({
   },
   playerNode: {
     position: 'absolute',
-    transform: [{ translateX: -38 }, { translateY: -24 }],
-    width: 76,
+    transform: [{ translateX: -36 }, { translateY: -22 }],
+    width: 72,
     alignItems: 'center',
     backgroundColor: 'rgba(15, 23, 42, 0.92)',
-    paddingVertical: 5,
+    paddingVertical: 4,
     paddingHorizontal: 4,
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1.5,
-    borderColor: '#38bdf8',
-  },
-  playerNodeSelected: {
-    borderColor: '#fbbf24',
-    backgroundColor: '#78350f',
-    transform: [{ translateX: -38 }, { translateY: -24 }, { scale: 1.08 }],
+    borderColor: '#334155',
   },
   positionBadge: {
     backgroundColor: '#0284c7',
@@ -1089,7 +1420,7 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   gkBadge: {
-    backgroundColor: '#eab308',
+    backgroundColor: '#d97706',
   },
   positionBadgeText: {
     color: '#f8fafc',
@@ -1098,35 +1429,17 @@ const styles = StyleSheet.create({
   },
   playerNodeName: {
     color: '#f8fafc',
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
   },
-  benchCard: {
-    backgroundColor: '#0f172a',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    marginBottom: 12,
-  },
-  cardSunlight: {
-    backgroundColor: '#000000',
-    borderColor: '#f8fafc',
-  },
-  benchHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
+  benchSection: {
+    marginTop: 2,
   },
   benchTitle: {
-    color: '#f8fafc',
-    fontSize: 14,
+    color: '#cbd5e1',
+    fontSize: 13,
     fontWeight: '800',
-  },
-  benchHint: {
-    color: '#64748b',
-    fontSize: 11,
+    marginBottom: 8,
   },
   benchGrid: {
     flexDirection: 'row',
@@ -1136,71 +1449,60 @@ const styles = StyleSheet.create({
   benchPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    backgroundColor: '#020617',
+    paddingVertical: 8,
+    paddingHorizontal: 11,
     borderRadius: 10,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: '#334155',
-  },
-  benchPillSelected: {
-    borderColor: '#fbbf24',
-    backgroundColor: '#78350f',
+    gap: 6,
   },
   benchSquadNum: {
     color: '#38bdf8',
     fontWeight: '900',
     fontSize: 12,
-    marginRight: 6,
   },
   benchPlayerName: {
     color: '#f8fafc',
     fontWeight: '700',
-    fontSize: 13,
-  },
-  restedPill: {
-    backgroundColor: '#020617',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  restedPillText: {
-    color: '#94a3b8',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  emptySubText: {
-    color: '#94a3b8',
     fontSize: 12,
-    fontStyle: 'italic',
+  },
+  completeMatchBtn: {
+    backgroundColor: '#0284c7',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  completeMatchBtnText: {
+    color: '#f8fafc',
+    fontWeight: '900',
+    fontSize: 14,
   },
   exportRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
   },
   whatsappBtn: {
     flex: 1,
-    backgroundColor: '#16a34a',
+    backgroundColor: '#059669',
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
   },
   pdfBtn: {
     flex: 1,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#1e293b',
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#334155',
   },
   exportBtnText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 13,
-  },
-  textSunlight: {
-    color: '#ffffff',
+    color: '#f8fafc',
+    fontWeight: '900',
+    fontSize: 12,
   },
   modalBackdrop: {
     flex: 1,
@@ -1217,205 +1519,110 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     color: '#f8fafc',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '900',
-    marginBottom: 10,
-  },
-  sectionLabel: {
-    color: '#94a3b8',
-    fontSize: 11,
-    fontWeight: '800',
-    textTransform: 'uppercase',
     marginBottom: 6,
-    marginTop: 8,
   },
-  optionRow: {
+  modalSectionLabel: {
+    color: '#38bdf8',
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  subHint: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginBottom: 8,
+  },
+  pillGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginBottom: 8,
+    marginBottom: 10,
   },
-  optionChip: {
+  playerChip: {
     backgroundColor: '#020617',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 9,
     borderWidth: 1,
     borderColor: '#334155',
+    marginRight: 6,
   },
-  optionChipActive: {
+  playerChipSelected: {
     backgroundColor: '#064e3b',
     borderColor: '#10b981',
   },
-  optionChipText: {
-    color: '#94a3b8',
-    fontSize: 11,
-    fontWeight: '700',
+  playerChipText: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '800',
   },
-  optionChipTextActive: {
-    color: '#10b981',
-    fontWeight: '900',
-  },
-  toggleRow: {
+  departSelectRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     backgroundColor: '#020617',
-    padding: 10,
+    padding: 11,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#334155',
-    marginVertical: 6,
+    borderColor: '#1e293b',
+    marginBottom: 6,
   },
-  toggleRowActive: {
-    borderColor: '#10b981',
-    backgroundColor: '#064e3b',
+  departSelectRowActive: {
+    borderColor: '#ef4444',
+    backgroundColor: '#450a0a',
   },
-  toggleRowText: {
+  departSelectName: {
     color: '#f8fafc',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  departSelectCheck: {
+    color: '#fca5a5',
     fontSize: 12,
     fontWeight: '800',
   },
   planWindowCard: {
     backgroundColor: '#020617',
-    borderRadius: 10,
     padding: 10,
+    borderRadius: 10,
     marginBottom: 6,
     borderWidth: 1,
     borderColor: '#1e293b',
   },
   planWindowHeader: {
-    color: '#38bdf8',
+    color: '#f8fafc',
     fontSize: 12,
     fontWeight: '900',
     marginBottom: 4,
   },
   planSwapRow: {
-    color: '#e2e8f0',
+    color: '#cbd5e1',
     fontSize: 12,
-    fontWeight: '600',
     marginTop: 2,
   },
-  applyPlanBtn: {
+  finishConfirmBtn: {
     backgroundColor: '#10b981',
-    paddingVertical: 12,
+    paddingVertical: 13,
     borderRadius: 10,
     alignItems: 'center',
-    marginTop: 10,
+    marginBottom: 8,
   },
-  applyPlanBtnText: {
+  finishConfirmText: {
     color: '#022c22',
     fontWeight: '900',
     fontSize: 13,
   },
-  activeSubRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#020617',
-    padding: 8,
-    borderRadius: 8,
-    marginBottom: 4,
-  },
-  activeSubText: {
-    color: '#cbd5e1',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  removeSubBtn: {
-    color: '#ef4444',
-    fontWeight: '900',
-    fontSize: 14,
-    paddingHorizontal: 6,
-  },
-  customSubBox: {
-    backgroundColor: '#020617',
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-  },
-  input: {
-    backgroundColor: '#0f172a',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    color: '#f8fafc',
-    fontSize: 13,
-    marginBottom: 6,
-  },
-  smallHint: {
-    color: '#94a3b8',
-    fontSize: 11,
-    marginVertical: 2,
-  },
-  miniPlayerChip: {
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    marginRight: 6,
-  },
-  miniPlayerChipOff: {
-    backgroundColor: '#7f1d1d',
-  },
-  miniPlayerChipOn: {
-    backgroundColor: '#065f46',
-  },
-  miniPlayerChipText: {
-    color: '#f8fafc',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  addCustomSubBtn: {
-    backgroundColor: '#0284c7',
-    paddingVertical: 9,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  addCustomSubBtnText: {
-    color: '#f8fafc',
-    fontWeight: '800',
-    fontSize: 12,
-  },
-  squadSelectRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 11,
-    borderRadius: 10,
-    backgroundColor: '#020617',
-    marginBottom: 6,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-  },
-  squadSelectRowActive: {
-    borderColor: '#10b981',
-    backgroundColor: '#064e3b',
-  },
-  squadSelectName: {
-    color: '#f8fafc',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  squadSelectSub: {
-    color: '#94a3b8',
-    fontSize: 11,
-  },
-  squadSelectCheck: {
-    color: '#10b981',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  modalCloseBtn: {
-    marginTop: 10,
+  cancelBtn: {
     backgroundColor: '#1e293b',
     paddingVertical: 11,
     borderRadius: 10,
     alignItems: 'center',
   },
-  modalCloseText: {
-    color: '#e2e8f0',
+  cancelBtnText: {
+    color: '#cbd5e1',
     fontWeight: '800',
     fontSize: 13,
   },

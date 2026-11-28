@@ -597,4 +597,91 @@ android {
       assert.ok(workflowSrc.includes('apksigner'), 'Must verify APK cert via apksigner');
     });
   });
+
+  describe('5. Option A Touchline Live Match Companion Architecture', () => {
+    it('exposes openWebPlanner and webPlannerUrl in MobileMatchdayContext.tsx', () => {
+      const contextSrc = fs.readFileSync(
+        path.join(mobileDir, 'src', 'context', 'MobileMatchdayContext.tsx'),
+        'utf8'
+      );
+      assert.ok(
+        contextSrc.includes('webPlannerUrl'),
+        'MobileMatchdayContext must expose webPlannerUrl'
+      );
+      assert.ok(
+        contextSrc.includes('openWebPlanner'),
+        'MobileMatchdayContext must expose openWebPlanner'
+      );
+    });
+
+    it('configures 2 focused bottom tabs (Live Match & Web & Account) and hides legacy planning routes with href: null in mobile/app/(tabs)/_layout.tsx', () => {
+      const tabsLayoutSrc = fs.readFileSync(
+        path.join(mobileDir, 'app', '(tabs)', '_layout.tsx'),
+        'utf8'
+      );
+      assert.ok(
+        tabsLayoutSrc.includes("title: 'Live Match'"),
+        'Primary tab must be titled Live Match'
+      );
+      assert.ok(
+        tabsLayoutSrc.includes("title: 'Web & Account'"),
+        'Secondary tab must be titled Web & Account'
+      );
+
+      for (const hiddenRoute of ['matrix', 'squad', 'fixtures', 'dashboard']) {
+        const routePattern = new RegExp(
+          `name="${hiddenRoute}"[\\s\\S]*?href:\\s*null`
+        );
+        assert.ok(
+          routePattern.test(tabsLayoutSrc),
+          `Legacy tab route "${hiddenRoute}" must be hidden via href: null`
+        );
+      }
+    });
+
+    it('provides WebPlannerHandoffScreen component for Web Planner handoff and sync', () => {
+      const handoffPath = path.join(
+        mobileDir,
+        'src',
+        'components',
+        'WebPlannerHandoffScreen.tsx'
+      );
+      assert.ok(
+        fs.existsSync(handoffPath),
+        'WebPlannerHandoffScreen.tsx must exist'
+      );
+      const handoffSrc = fs.readFileSync(handoffPath, 'utf8');
+      assert.ok(
+        handoffSrc.includes('openWebPlanner'),
+        'WebPlannerHandoffScreen must invoke openWebPlanner'
+      );
+      assert.ok(
+        handoffSrc.includes('refreshAllData'),
+        'WebPlannerHandoffScreen must allow syncing latest plan to mobile'
+      );
+    });
+
+    it('integrates pocket-safe period timer, scoreboard, scheduled rolling substitutions, and read-only pitch/bench preview directly on mobile/app/(tabs)/index.tsx', () => {
+      const indexSrc = fs.readFileSync(
+        path.join(mobileDir, 'app', '(tabs)', 'index.tsx'),
+        'utf8'
+      );
+      assert.ok(
+        indexSrc.includes('togglePeriodTimer') && indexSrc.includes('Pocket-Safe'),
+        'Main tab must include pocket-safe period clock controls'
+      );
+      assert.ok(
+        indexSrc.includes('adjustScore') && indexSrc.includes('updateFixtureScore'),
+        'Main tab must include live scoreboard controls'
+      );
+      assert.ok(
+        indexSrc.includes('executePlannedSub') && indexSrc.includes('executeImmediateCustomSub'),
+        'Main tab must include scheduled rolling substitutions and custom live sub execution'
+      );
+      assert.ok(
+        indexSrc.includes('Lineup & Bench Preview') && indexSrc.includes('Read-only touchline reference'),
+        'Main tab must include collapsible read-only pitch & bench preview'
+      );
+    });
+  });
 });

@@ -12,36 +12,20 @@ import {
 import { useMobileMatchday } from '../../src/context/MobileMatchdayContext';
 import { MobileHeaderBar } from '../../src/components/MobileHeaderBar';
 
-export default function TeamsAndSettingsScreen() {
+export default function WebPlannerAndAccountScreen() {
   const {
     currentUser,
     teams,
     activeTeam,
     setActiveTeamId,
-    createTeam,
-    updateTeam,
-    updateTeamSettings,
-    deleteTeam,
-    shareTeam,
-    unshareTeam,
-    addSeason,
+    openWebPlanner,
+    refreshAllData,
+    loading,
     submitSupportTicket,
     signOut,
     deleteAccount,
     sunlightMode,
   } = useMobileMatchday();
-
-  // Create Team Modal
-  const [newTeamOpen, setNewTeamOpen] = useState(false);
-  const [newTeamName, setNewTeamName] = useState('');
-  const [newAgeGroup, setNewAgeGroup] = useState('U10');
-  const [newPitchSize, setNewPitchSize] = useState<number>(7);
-
-  // Share Team state
-  const [coachEmail, setCoachEmail] = useState('');
-
-  // Season state
-  const [newSeasonName, setNewSeasonName] = useState('');
 
   // Support Ticket Modal
   const [supportOpen, setSupportOpen] = useState(false);
@@ -62,25 +46,15 @@ export default function TeamsAndSettingsScreen() {
             try {
               await deleteAccount();
             } catch (err: any) {
-              Alert.alert('Error', err?.message || 'Could not delete account. Please try again.');
+              Alert.alert(
+                'Error',
+                err?.message || 'Could not delete account. Please try again.'
+              );
             }
           },
         },
       ]
     );
-  };
-
-  const settings = activeTeam.settings;
-
-  const handleCreateTeam = async () => {
-    if (!newTeamName.trim()) return;
-    await createTeam({
-      name: newTeamName.trim(),
-      ageGroup: newAgeGroup.trim() || 'U10',
-      pitchPlayerCount: newPitchSize,
-    });
-    setNewTeamName('');
-    setNewTeamOpen(false);
   };
 
   return (
@@ -90,20 +64,73 @@ export default function TeamsAndSettingsScreen() {
     >
       <MobileHeaderBar />
 
-      {/* Section 1: My Teams */}
-      <View style={styles.sectionCard}>
+      {/* Section 1: Full Web Planner Launcher */}
+      <View style={[styles.sectionCard, sunlightMode && styles.cardSunlight]}>
+        <Text style={styles.sectionTitle}>🌐 SubShuffle Web Planner</Text>
+        <Text style={styles.sectionSubText}>
+          Full team administration, squad rosters, holiday calendars, custom formations,
+          and season matrices are managed in the SubShuffle Web App. Any changes you make
+          on the web sync directly to your touchline Live Match console.
+        </Text>
+
+        <Pressable
+          style={styles.primaryWebBtn}
+          onPress={() => openWebPlanner()}
+        >
+          <Text style={styles.primaryWebBtnText}>🌐 Open SubShuffle Web Planner</Text>
+        </Pressable>
+
+        <View style={styles.webQuickLinksList}>
+          <Pressable
+            style={styles.webQuickLinkBtn}
+            onPress={() => openWebPlanner()}
+          >
+            <Text style={styles.webQuickLinkText}>📅 Manage Fixtures & Lineups on Web</Text>
+            <Text style={styles.webQuickLinkArrow}>↗</Text>
+          </Pressable>
+
+          <Pressable
+            style={styles.webQuickLinkBtn}
+            onPress={() => openWebPlanner()}
+          >
+            <Text style={styles.webQuickLinkText}>👟 Manage Squad & Holidays on Web</Text>
+            <Text style={styles.webQuickLinkArrow}>↗</Text>
+          </Pressable>
+
+          <Pressable
+            style={styles.webQuickLinkBtn}
+            onPress={() => openWebPlanner()}
+          >
+            <Text style={styles.webQuickLinkText}>📊 View Season Stats & Matrix on Web</Text>
+            <Text style={styles.webQuickLinkArrow}>↗</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Section 2: Switch Active Team */}
+      <View style={[styles.sectionCard, sunlightMode && styles.cardSunlight]}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>⚽ My Teams ({teams.length})</Text>
-          <Pressable style={styles.addBtn} onPress={() => setNewTeamOpen(true)}>
-            <Text style={styles.addBtnText}>+ Create Team</Text>
+          <Text style={styles.sectionTitle}>⚽ Switch Active Team ({teams.length})</Text>
+          <Pressable
+            style={styles.syncTeamsBtn}
+            disabled={loading}
+            onPress={() => refreshAllData()}
+          >
+            <Text style={styles.syncTeamsBtnText}>
+              {loading ? 'Syncing...' : '↻ Sync Teams from Web'}
+            </Text>
           </Pressable>
         </View>
 
         {teams.map((t) => {
           const isCurrent = t.id === activeTeam.id;
           return (
-            <View key={t.id} style={[styles.teamRow, isCurrent && styles.teamRowActive]}>
-              <Pressable style={{ flex: 1 }} onPress={() => setActiveTeamId(t.id)}>
+            <Pressable
+              key={t.id}
+              onPress={() => setActiveTeamId(t.id)}
+              style={[styles.teamRow, isCurrent && styles.teamRowActive]}
+            >
+              <View style={{ flex: 1 }}>
                 <Text style={styles.teamName}>
                   {t.name} ({t.ageGroup})
                 </Text>
@@ -112,234 +139,30 @@ export default function TeamsAndSettingsScreen() {
                   {t.settings.matchPeriodCount}x{t.settings.periodDurationMinutes}m • Season{' '}
                   {t.settings.currentSeason || '2026/2027'}
                 </Text>
-              </Pressable>
+              </View>
               {isCurrent ? (
                 <View style={styles.activeTag}>
                   <Text style={styles.activeTagText}>ACTIVE</Text>
                 </View>
               ) : (
-                <Pressable style={styles.switchBtn} onPress={() => setActiveTeamId(t.id)}>
-                  <Text style={styles.switchBtnText}>Switch</Text>
-                </Pressable>
+                <View style={styles.switchBtn}>
+                  <Text style={styles.switchBtnText}>Select</Text>
+                </View>
               )}
-              {teams.length > 1 && (
-                <Pressable style={styles.delBtn} onPress={() => deleteTeam(t.id)}>
-                  <Text style={styles.delBtnText}>🗑️</Text>
-                </Pressable>
-              )}
-            </View>
+            </Pressable>
           );
         })}
+
+        {teams.length === 0 && (
+          <Text style={styles.emptyTeamsText}>
+            No teams found yet. Open the SubShuffle Web Planner to create your team, then
+            tap "↻ Sync Teams from Web".
+          </Text>
+        )}
       </View>
 
-      {/* Section 2: Active Team Match Rules & Settings */}
-      <View style={styles.sectionCard}>
-        <Text style={styles.sectionTitle}>⚙️ {activeTeam.name} — Match Rules & Settings</Text>
-
-        <Text style={styles.label}>Format (Players on Pitch)</Text>
-        <View style={styles.chipRow}>
-          {[5, 7, 9, 11].map((cnt) => (
-            <Pressable
-              key={cnt}
-              style={[
-                styles.optionChip,
-                settings.pitchPlayerCount === cnt && styles.optionChipActive,
-              ]}
-              onPress={() =>
-                updateTeamSettings({
-                  ...settings,
-                  pitchPlayerCount: cnt,
-                  matchdaySquadCap: cnt + 4,
-                })
-              }
-            >
-              <Text
-                style={[
-                  styles.optionChipText,
-                  settings.pitchPlayerCount === cnt && styles.optionChipTextActive,
-                ]}
-              >
-                {cnt}v{cnt}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={styles.label}>Match Periods</Text>
-        <View style={styles.chipRow}>
-          {[
-            { count: 2, label: '2 Halves' },
-            { count: 4, label: '4 Quarters' },
-          ].map((p) => (
-            <Pressable
-              key={p.count}
-              style={[
-                styles.optionChip,
-                settings.matchPeriodCount === p.count && styles.optionChipActive,
-              ]}
-              onPress={() =>
-                updateTeamSettings({
-                  ...settings,
-                  matchPeriodCount: p.count,
-                })
-              }
-            >
-              <Text
-                style={[
-                  styles.optionChipText,
-                  settings.matchPeriodCount === p.count && styles.optionChipTextActive,
-                ]}
-              >
-                {p.label}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={styles.label}>Period Duration (Minutes)</Text>
-        <View style={styles.chipRow}>
-          {[10, 15, 20, 25, 30, 35, 40, 45].map((mins) => (
-            <Pressable
-              key={mins}
-              style={[
-                styles.optionChip,
-                settings.periodDurationMinutes === mins && styles.optionChipActive,
-              ]}
-              onPress={() =>
-                updateTeamSettings({
-                  ...settings,
-                  periodDurationMinutes: mins,
-                })
-              }
-            >
-              <Text
-                style={[
-                  styles.optionChipText,
-                  settings.periodDurationMinutes === mins && styles.optionChipTextActive,
-                ]}
-              >
-                {mins}m
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={styles.label}>Fair Play Target Game Time (%)</Text>
-        <View style={styles.chipRow}>
-          {[40, 50, 60, 75].map((pct) => (
-            <Pressable
-              key={pct}
-              style={[
-                styles.optionChip,
-                settings.targetGameTimePercent === pct && styles.optionChipActive,
-              ]}
-              onPress={() =>
-                updateTeamSettings({
-                  ...settings,
-                  targetGameTimePercent: pct,
-                })
-              }
-            >
-              <Text
-                style={[
-                  styles.optionChipText,
-                  settings.targetGameTimePercent === pct && styles.optionChipTextActive,
-                ]}
-              >
-                {pct}%
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={styles.label}>Season Management</Text>
-        <View style={styles.chipRow}>
-          {(settings.seasons || ['2026/2027']).map((s) => (
-            <Pressable
-              key={s}
-              style={[
-                styles.optionChip,
-                settings.currentSeason === s && styles.optionChipActive,
-              ]}
-              onPress={() =>
-                updateTeamSettings({
-                  ...settings,
-                  currentSeason: s,
-                })
-              }
-            >
-              <Text
-                style={[
-                  styles.optionChipText,
-                  settings.currentSeason === s && styles.optionChipTextActive,
-                ]}
-              >
-                {s}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-          <TextInput
-            style={[styles.input, { flex: 1, marginBottom: 0 }]}
-            placeholder="New season (e.g. 2027/2028)"
-            placeholderTextColor="#64748b"
-            value={newSeasonName}
-            onChangeText={setNewSeasonName}
-          />
-          <Pressable
-            style={styles.addBtn}
-            onPress={async () => {
-              if (!newSeasonName.trim()) return;
-              await addSeason(newSeasonName.trim());
-              setNewSeasonName('');
-            }}
-          >
-            <Text style={styles.addBtnText}>+ Add Season</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {/* Section 3: Assistant Coach Sharing */}
-      <View style={styles.sectionCard}>
-        <Text style={styles.sectionTitle}>🤝 Share Team with Assistant Coaches</Text>
-        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
-          <TextInput
-            style={[styles.input, { flex: 1, marginBottom: 0 }]}
-            placeholder="assistant.coach@club.com"
-            placeholderTextColor="#64748b"
-            autoCapitalize="none"
-            keyboardType="email-address"
-            value={coachEmail}
-            onChangeText={setCoachEmail}
-          />
-          <Pressable
-            style={styles.addBtn}
-            onPress={async () => {
-              if (!coachEmail.trim()) return;
-              await shareTeam(coachEmail.trim());
-              setCoachEmail('');
-            }}
-          >
-            <Text style={styles.addBtnText}>Invite</Text>
-          </Pressable>
-        </View>
-
-        {(activeTeam.sharedWith || []).map((member, idx) => {
-          const emailStr = typeof member === 'string' ? member : member.email;
-          return (
-            <View key={idx} style={styles.sharedRow}>
-              <Text style={styles.sharedEmail}>👤 {emailStr}</Text>
-              <Pressable onPress={() => unshareTeam(emailStr)}>
-                <Text style={styles.delBtnText}>Remove ✕</Text>
-              </Pressable>
-            </View>
-          );
-        })}
-      </View>
-
-      {/* Section 4: Help, Support & Account */}
-      <View style={styles.sectionCard}>
+      {/* Section 3: Support & Account */}
+      <View style={[styles.sectionCard, sunlightMode && styles.cardSunlight]}>
         <Text style={styles.sectionTitle}>💬 Support & Account</Text>
         <Pressable style={styles.supportBtn} onPress={() => setSupportOpen(true)}>
           <Text style={styles.supportBtnText}>💬 Submit Help / Feedback Ticket</Text>
@@ -353,65 +176,12 @@ export default function TeamsAndSettingsScreen() {
         </Pressable>
         {currentUser ? (
           <Pressable style={styles.deleteAccountBtn} onPress={handleDeleteAccount}>
-            <Text style={styles.deleteAccountText}>🗑️ Permanently Delete Account &amp; All Data</Text>
+            <Text style={styles.deleteAccountText}>
+              🗑️ Permanently Delete Account &amp; All Data
+            </Text>
           </Pressable>
         ) : null}
       </View>
-
-      {/* Create Team Modal */}
-      <Modal visible={newTeamOpen} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Create New Team</Text>
-            <Text style={styles.label}>Team Name</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. Rovers U11 Blues"
-              placeholderTextColor="#64748b"
-              value={newTeamName}
-              onChangeText={setNewTeamName}
-            />
-            <Text style={styles.label}>Age Group</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. U11"
-              placeholderTextColor="#64748b"
-              value={newAgeGroup}
-              onChangeText={setNewAgeGroup}
-            />
-            <Text style={styles.label}>Match Format</Text>
-            <View style={styles.chipRow}>
-              {[5, 7, 9, 11].map((cnt) => (
-                <Pressable
-                  key={cnt}
-                  style={[
-                    styles.optionChip,
-                    newPitchSize === cnt && styles.optionChipActive,
-                  ]}
-                  onPress={() => setNewPitchSize(cnt)}
-                >
-                  <Text
-                    style={[
-                      styles.optionChipText,
-                      newPitchSize === cnt && styles.optionChipTextActive,
-                    ]}
-                  >
-                    {cnt}v{cnt}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-              <Pressable style={styles.saveBtn} onPress={handleCreateTeam}>
-                <Text style={styles.saveBtnText}>Create Team</Text>
-              </Pressable>
-              <Pressable style={styles.cancelBtn} onPress={() => setNewTeamOpen(false)}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       {/* Help & Support Ticket Modal */}
       <Modal visible={supportOpen} transparent animationType="slide">
@@ -499,9 +269,13 @@ const styles = StyleSheet.create({
     paddingTop: 46,
     paddingBottom: 32,
   },
+  cardSunlight: {
+    backgroundColor: '#020617',
+    borderColor: '#f8fafc',
+  },
   sectionCard: {
     backgroundColor: '#0f172a',
-    padding: 14,
+    padding: 16,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#1e293b',
@@ -511,31 +285,76 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
     marginBottom: 10,
   },
   sectionTitle: {
     color: '#f8fafc',
     fontSize: 16,
     fontWeight: '900',
-    marginBottom: 8,
+    marginBottom: 6,
   },
-  addBtn: {
+  sectionSubText: {
+    color: '#94a3b8',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  primaryWebBtn: {
     backgroundColor: '#10b981',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 10,
   },
-  addBtnText: {
+  primaryWebBtnText: {
     color: '#022c22',
     fontWeight: '900',
-    fontSize: 12,
+    fontSize: 14,
+  },
+  webQuickLinksList: {
+    gap: 8,
+  },
+  webQuickLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#020617',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+  },
+  webQuickLinkText: {
+    color: '#e2e8f0',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  webQuickLinkArrow: {
+    color: '#38bdf8',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  syncTeamsBtn: {
+    backgroundColor: '#1e293b',
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  syncTeamsBtnText: {
+    color: '#38bdf8',
+    fontWeight: '800',
+    fontSize: 11,
   },
   teamRow: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#020617',
-    padding: 11,
+    padding: 12,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#1e293b',
@@ -578,16 +397,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
   },
-  delBtn: {
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  delBtnText: {
-    color: '#ef4444',
-    fontSize: 11,
-    fontWeight: '800',
+  emptyTeamsText: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontStyle: 'italic',
   },
   label: {
     color: '#cbd5e1',
@@ -633,19 +446,6 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     fontSize: 13,
     marginBottom: 10,
-  },
-  sharedRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: '#020617',
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 6,
-  },
-  sharedEmail: {
-    color: '#e2e8f0',
-    fontSize: 12,
-    fontWeight: '700',
   },
   supportBtn: {
     backgroundColor: '#1e293b',
@@ -730,4 +530,3 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
 });
-

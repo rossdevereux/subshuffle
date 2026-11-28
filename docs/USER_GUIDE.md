@@ -236,7 +236,7 @@ You can also design custom formations by clicking the formation badge and draggi
 ## 5. Pitchside Live Match Tracking
 
 ### The Pitchside Match Stopwatch
-On matchday morning, tap **Live Match** in the top toolbar:
+On matchday morning, tap **Live Match** in the top toolbar on the web planner — or open the **⏱️ Live Match** tab directly in the SubShuffle mobile app, which acts as a dedicated **Touchline Live Match Companion** on matchday (while mid-week squad, holiday, and formation planning are handled in the full Web Planner via 1-tap handoff links on the **🌐 Web & Account** tab):
 - Tap **Start Period** to start the pitchside stopwatch.
 - The timer runs accurately pitchside and automatically synchronizes with the cloud — if your phone battery dies, you refresh your screen, or you switch apps, the clock continues running with zero time drift.
 - Tap **Pause** at any point for referee injury stoppages.
@@ -359,10 +359,10 @@ Need help on matchday, want to suggest a grassroots feature, or spotted a bug on
 *A: SubShuffle's rotation algorithm handles any squad size (e.g. 9 players for a 7v7 match). The engine splits periods to ensure all players receive equal playing time within 1 to 2 minutes of difference.*
 
 **Q: How do I install SubShuffle as an app on my phone?**  
-*A: SubShuffle is available both as an installable Progressive Web App (in Safari on iOS, tap Share -> **Add to Home Screen**; in Chrome on Android, tap **Install App**) and via the native React Native (Expo) mobile app (`mobile/`), which includes full coach account sign-in (Email/Password or 1-Tap Google Browser Handoff), pocket-safe background substitution notifications (`expo-notifications`), native haptic whistle feedback, high-contrast sunlight touchline mode, and automatic crash recovery protection. Android users can also download the standalone `subshuffle-v<version>.apk` installer directly from the repository's **GitHub Releases** page.*
+*A: SubShuffle is available both as an installable Progressive Web App (in Safari on iOS, tap Share -> **Add to Home Screen**; in Chrome on Android, tap **Install App**) and via the native React Native (Expo) mobile app (`mobile/`), which is designed as a streamlined **Touchline Live Match Companion**. It puts the pocket-safe period stopwatch, background substitution alarms (`expo-notifications`), live scoreboard, 1-tap rolling and custom substitutions, injury rebalancing, and starting pitch/bench preview directly on the main **⏱️ Live Match** tab, with 1-tap links on the **🌐 Web & Account** tab to open the full SubShuffle Web Planner for mid-week squad, holiday, and formation planning. Android users can also download the standalone `subshuffle-v<version>.apk` installer directly from the repository's **GitHub Releases** page.*
 
 **Q: I signed in with Google on the Android app — what should happen?**  
-*A: When you tap **Continue with Google**, your Android phone displays its native Google account picker so you can tap your account to sign in immediately without opening an external browser or typing a password. Your real teams, squads, and fixtures will load right into the **Pitch** tab. If your device lacks Google Play Services or you prefer a browser sign-in, tap **Use Browser Sign-In Instead** to perform a browser handoff. The app shares the exact same formations, lineups, bench and scheduled substitutions as the web app, so anything you plan on your laptop appears on the touchline (and vice versa).*
+*A: When you tap **Continue with Google**, your Android phone displays its native Google account picker so you can tap your account to sign in immediately without opening an external browser or typing a password. Your real teams and upcoming fixtures load right into the **⏱️ Live Match** tab. If your device lacks Google Play Services or you prefer a browser sign-in, tap **Use Browser Sign-In Instead** to perform a browser handoff. Any formations, lineups, and scheduled substitutions you prepare in the Web Planner appear automatically on the touchline, and you can jump back to the full Web Planner anytime with one tap from the **🌐 Web & Account** tab.*
 
 **Q: Can multiple coaches manage the same team?**  
 *A: Yes. In the **Teams** tab, click **Share Team** and enter your assistant coach's email address. They will receive instant access to co-manage lineups and matchday substitutions.*
@@ -373,7 +373,7 @@ Need help on matchday, want to suggest a grassroots feature, or spotted a bug on
 **Q: How can I permanently delete my coach account and all squad data?**  
 *A: SubShuffle provides complete self-service account deletion and GDPR Right to Erasure:
 - **On the Web:** Visit the dedicated [Delete Account Page](/delete-account) or open **Settings ⚙️** -> **Billing & Plan** and click **Delete Account...** in the Danger Zone.
-- **In the Mobile App:** Open the **Teams** tab, scroll to **💬 Support & Account**, and tap **🗑️ Permanently Delete Account & All Data**.
+- **In the Mobile App:** Open the **🌐 Web & Account** tab, scroll to **💬 Support & Account**, and tap **🗑️ Permanently Delete Account & All Data**.
 - **Via Email:** If you cannot sign in, send an erasure request to **privacy@subshuffle.com** from the email registered to your coach account. Deletion cascades immediately across all your teams, players, lineups, and match history.*
 
 **Q: How does SubShuffle ensure fast pitchside responsiveness on mobile devices?**  

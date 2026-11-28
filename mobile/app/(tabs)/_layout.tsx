@@ -25,43 +25,40 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Pitch',
-          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17 }}>⚽</Text>,
-        }}
-      />
-      <Tabs.Screen
-        name="matrix"
-        options={{
-          title: 'Matrix',
-          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17 }}>📊</Text>,
-        }}
-      />
-      <Tabs.Screen
-        name="squad"
-        options={{
-          title: 'Squad',
-          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17 }}>👟</Text>,
-        }}
-      />
-      <Tabs.Screen
-        name="fixtures"
-        options={{
-          title: 'Fixtures',
-          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17 }}>📅</Text>,
-        }}
-      />
-      <Tabs.Screen
-        name="dashboard"
-        options={{
-          title: 'Stats',
-          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17 }}>🏆</Text>,
+          title: 'Live Match',
+          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 18 }}>⏱️</Text>,
         }}
       />
       <Tabs.Screen
         name="teams"
         options={{
-          title: 'Teams',
-          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 17 }}>⚙️</Text>,
+          title: 'Web & Account',
+          tabBarIcon: ({ color }) => <Text style={{ color, fontSize: 18 }}>🌐</Text>,
+        }}
+      />
+      {/* Legacy planning tabs hidden from bottom tab bar — full planning lives on SubShuffle Web */}
+      <Tabs.Screen
+        name="matrix"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="squad"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="fixtures"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="dashboard"
+        options={{
+          href: null,
         }}
       />
     </Tabs>

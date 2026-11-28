@@ -53,6 +53,7 @@ import {
 } from '../services/mobileDataNormalizer';
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://subshuffle-beta.web.app';
+const WEB_PLANNER_URL = process.env.EXPO_PUBLIC_WEB_URL || API_BASE_URL;
 
 const FALLBACK_TEAM: Team = {
   id: 'demo-team-1',
@@ -175,6 +176,8 @@ export interface SwapSource {
 interface MobileMatchdayContextType {
   // Auth & Workspace State
   apiBaseUrl: string;
+  webPlannerUrl: string;
+  openWebPlanner: (path?: string) => Promise<void>;
   currentUser: MobileAuthUser | null;
   authReady: boolean;
   isDemoMode: boolean;
@@ -1985,10 +1988,22 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
     await savePersistedPrefs({ sunlightMode: enabled });
   }, []);
 
+  const openWebPlanner = useCallback(async (path?: string) => {
+    const cleanPath = path ? (path.startsWith('/') ? path : `/${path}`) : '';
+    const targetUrl = `${WEB_PLANNER_URL.replace(/\/$/, '')}${cleanPath}`;
+    try {
+      await Linking.openURL(targetUrl);
+    } catch {
+      setErrorMessage(`Could not open browser for ${targetUrl}`);
+    }
+  }, []);
+
   return (
     <MobileMatchdayContext.Provider
       value={{
         apiBaseUrl: API_BASE_URL,
+        webPlannerUrl: WEB_PLANNER_URL,
+        openWebPlanner,
         currentUser,
         authReady,
         isDemoMode,

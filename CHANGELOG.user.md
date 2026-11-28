@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Improved
+- **Streamlined Touchline Live Match Companion**:
+  - The mobile app is now a focused **Touchline Live Match Companion**, putting the pocket-safe match clock, background substitution alarms, live score counter, injury rebalancing, and 1-tap rolling substitutions front and centre on matchday, with 1-tap links on the **Web & Account** tab to open the full SubShuffle Web Planner for mid-week squad, holiday, and formation planning.
+
 ## [1.12.5] - 2026-11-10
 
 ### Added

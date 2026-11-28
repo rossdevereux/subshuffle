@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Project Subagent Configuration (`.agents/agents/`)**:
+  - Configured five specialized subagent definitions in `.agents/agents/` to support parallel and domain-isolated engineering workflows across the monorepo:
+    - [`fullstack-specialist.md`](.agents/agents/fullstack-specialist.md): Web client (`client/`, `admin/`), Express/Firestore backend (`server/`), and shared algorithms (`packages/shared/`).
+    - [`mobile-specialist.md`](.agents/agents/mobile-specialist.md): Expo SDK 52 / React Native mobile app (`mobile/`), native Google Sign-In, and touchline Live Match console.
+    - [`qa-test-specialist.md`](.agents/agents/qa-test-specialist.md): Backend unit/integration test suites (`server/src/tests/`) and Playwright E2E testing across desktop, mobile, and tablet viewports (`e2e/`).
+    - [`release-docs-compliance-specialist.md`](.agents/agents/release-docs-compliance-specialist.md): Synchronous dual-changelog maintenance (`CHANGELOG.md`, `CHANGELOG.user.md`), `docs/USER_GUIDE.md` validation (`npm run lint:docs`), GDPR/COPPA compliance, and `beta`-to-`main` release gatekeeping.
+    - [`devops-integrations-specialist.md`](.agents/agents/devops-integrations-specialist.md): Google Cloud Run zero-idle-cost deployment, multi-site Firebase Hosting (`live` & `beta`), Firestore rules/TTL, Stripe Billing webhooks, and Jira Service Management integration.
+
+### Changed
+- **Focused Mobile Touchline Live Match Companion with Web Planner Handoff (`mobile/`)**:
+  - Unified the Pocket-Safe Period Clock, OS background substitution alarms, live scoreboard with goal scorer attribution, 1-tap scheduled and custom in-game substitutions, injury/call-off rebalancing, and read-only starting pitch/bench preview directly onto the main `Live Match` tab ([`mobile/app/(tabs)/index.tsx`](mobile/app/(tabs)/index.tsx)).
+  - Streamlined the bottom tab navigation ([`mobile/app/(tabs)/_layout.tsx`](mobile/app/(tabs)/_layout.tsx)) to two focused touchline tabs (`⏱️ Live Match` and `🌐 Web & Account`), hiding heavy pre-match planning routes (`matrix`, `squad`, `fixtures`, `dashboard`) behind [`WebPlannerHandoffScreen.tsx`](mobile/src/components/WebPlannerHandoffScreen.tsx).
+  - Added `openWebPlanner` in [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx) and redesigned [`mobile/app/(tabs)/teams.tsx`](mobile/app/(tabs)/teams.tsx) to hand off complex squad, fixture, holiday, formation, and season matrix management to the full SubShuffle Web Planner while retaining active team switching, support tickets, and Google Play compliant account deletion.
+
 ## [1.12.5] - 2026-11-10
 
 ### Added
