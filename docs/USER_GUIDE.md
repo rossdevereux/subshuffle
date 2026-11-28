@@ -96,13 +96,13 @@ SubShuffle automatically pre-configures standard Football Association (FA) youth
 
 ### Match Rules & Duration
 In the **Team & League Settings** dialog (accessible via the gear icon or your profile avatar menu):
-- **Match Period Count:** Choose between **2 Halves** (traditional) or **4 Quarters** (frequently used in U7–U10 leagues).
-- **Period Duration:** Set the length in minutes of each half or quarter (e.g. 25 minutes per half for a 50-minute U10 fixture).
+- **Match Period Count:** Choose between **1 Period (Whole Match — Continuous Sub Plan)**, **2 Halves** (traditional), or **4 Quarters** (frequently used in U7–U10 leagues).
+- **Period Duration:** Set the length in minutes of each half or quarter (e.g. 25 minutes per half for a 50-minute U10 fixture, or up to 120 minutes when running a single Whole Match period).
 - **Substitution & Rotation Timing:**
   - **At Period Breaks:** Standard quarter/half rotations where substitutes enter between periods.
-  - **In-Game Rolling Substitutions:** Keep the starting lineup on the pitch across half-time and schedule rolling changes mid-half (e.g. at minute 12.5 of each 25-minute half).
+  - **In-Game Rolling Substitutions:** Keep the starting lineup on the pitch across half-time and schedule rolling changes mid-half (e.g. at minute 12.5 of each 25-minute half) or continuously across a single whole-match period.
   - **Hybrid:** Combines scheduled break changes with mid-period rolling substitution cues.
-- **Keep Lineup Across Half-Time:** Toggle this to prevent auto-rotation from scrambling your pitch players at the half-time break. The starting 7 will continue into the second half, with substitutes rotated in mid-game.
+- **Keep Lineup Across Half-Time:** Toggle this to prevent auto-rotation from scrambling your pitch players at the half-time break. Any live or scheduled substitutions made in the first half automatically carry forward into the second half so your on-pitch lineup and bench continue seamlessly without resetting.
 - **Suggested Sub Interval:** Specify target minutes between rolling sideline changes (e.g. 10–12 minutes).
 
 ### Equal Playing Time Thresholds
@@ -174,12 +174,12 @@ Plan your season fixtures from the **Fixtures** page:
 3. Optionally add pitch directions, venue postcode, and meet time.
 
 #### Fixture-Specific Overrides (Friendlies, Tournaments & Cup Halves)
-Grassroots teams often play different formats across competitions (for example, 4 quarters for Saturday league matches, but 2 halves for Sunday cup ties or tournaments). By tapping **Edit Fixture** (✏️), you can override:
+Grassroots teams often play different formats across competitions (for example, 4 quarters for Saturday league matches, 2 halves for Sunday cup ties, or a single continuous clock for tournaments and festival matches). By tapping **Edit Fixture** (✏️), you can override:
 - **Squad Cap & Pitch Size:** Tailor team sheet limits (e.g., 5v5 festival or 9v9 cup tie).
-- **Match Periods & Duration:** Customize halves or quarters and minute lengths.
+- **Match Periods & Duration:** Customize **1 Period (Whole Match — Continuous Sub Plan)**, **2 Halves**, or **4 Quarters** and minute lengths (up to 120 minutes). Choosing **1 Period (Whole Match)** removes half-time period breaks so you can schedule rolling substitutions across a single continuous timeline from kick-off to full-time.
 - **Substitution Timing Strategy:** Switch between *At Period Breaks*, *In-Game Rolling Subs*, or *Hybrid* for a single match without modifying global club settings.
-- **Lineup Continuity:** Force the starting lineup to carry forward across half-time into Period 2.
-- **Mid-Period Sub Interval:** Set custom minute marks (e.g. 12.5m) to prompt rolling sideline swaps.
+- **Lineup Continuity:** Automatically carries your active on-pitch lineup and bench forward from Period 1 into Period 2, including any live substitutions made during the first half.
+- **Mid-Period Sub Interval:** Set custom minute marks (e.g. 10m or 12.5m) to prompt rolling sideline swaps.
 
 ### Selecting the Matchday Squad
 Not every player attends every fixture due to squad caps or illness:
@@ -241,7 +241,8 @@ On matchday morning, tap **Live Match** in the top toolbar on the web planner �
 - The timer runs accurately pitchside and automatically synchronizes with the cloud — if your phone battery dies, you refresh your screen, or you switch apps, the clock continues running with zero time drift.
 - Tap **Pause** at any point for referee injury stoppages.
 - **Auto-Stop at Period End & Stoppage Time:** When the stopwatch reaches your configured period duration (e.g. `25:00`), it automatically stops and sounds the referee whistle so the clock never runs on forever if you put your phone in your pocket. A **Period Complete** banner appears with a 1-tap button to advance to the next period (or **Complete Match** at full-time), plus **+1m Stoppage** and **+3m Stoppage** buttons if the referee plays injury time.
-- **Period Continuity Banner:** When rolling substitutions or lineup continuity is active, kicking off Period 2 highlights a reassuring banner (`⚡ Starting Half 2 with the same lineup`), confirming that your active outfield players resume without an unnecessary half-time reset.
+- **1-Tap Whole Match Continuous Plan (`⚡ Whole Match Plan`):** Prefer a single continuous match clock and rolling sub timeline without half-time period breaks? Tap **⚡ Whole Match Plan** directly inside the **Live Match** console (on web or mobile) to convert a multi-period fixture into a single continuous whole-game rotation plan, or switch back to halves/quarters at any time.
+- **Seamless Half-Time Lineup Continuity:** When using rolling substitutions across halves or quarters, any scheduled or custom substitutions you execute in the first half automatically carry forward to unstarted subsequent periods (`Period 2+`). Kicking off Period 2 highlights a reassuring banner (`⚡ Starting Half 2 with the same lineup`), confirming that your active on-pitch players and bench resume seamlessly without reverting or scrambling at half-time.
 
 ### Sideline Substitution Alarms
 If you use rolling substitutions within halves (e.g. every 5, 8, 10, 12, or 15 minutes):

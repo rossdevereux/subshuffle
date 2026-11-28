@@ -157,7 +157,8 @@ export const SuggestedSubsModal: React.FC<SuggestedSubsModalProps> = ({
     text += '\n';
 
     currentPlan.windows.forEach((w) => {
-      text += `*Minute ${w.minute}' (Period ${w.period}):*\n`;
+      const pLabel = periodCount === 1 ? 'Whole Match' : `Period ${w.period}`;
+      text += `*Minute ${w.minute}' (${pLabel}):*\n`;
       w.subChanges.forEach((ch) => {
         text += `  • 🔴 OFF: ${ch.offPlayerName} ➡️ 🟢 ON: ${ch.onPlayerName} (${ch.position})\n`;
       });
@@ -666,7 +667,7 @@ export const SuggestedSubsModal: React.FC<SuggestedSubsModalProps> = ({
                             Minute {window.minute}'
                           </span>
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/20 font-semibold shrink-0">
-                            Period {window.period}
+                            {periodCount === 1 ? 'Whole Match' : `Period ${window.period}`}
                           </span>
                         </div>
                         <span className="text-[11px] text-slate-400 shrink-0">

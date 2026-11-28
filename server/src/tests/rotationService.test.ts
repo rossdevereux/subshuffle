@@ -1785,6 +1785,60 @@ describe('rotationService: Position Preference & Substitutions Suite', () => {
       assert.equal(finishedStoppage.isRunning, false);
       assert.equal(finishedStoppage.elapsedSeconds, 28 * 60, 'Capped at 25m + 3m stoppage = 1680s');
     });
+
+    it('supports 1-Period Whole Match Continuous Sub Plan with multi-window rolling rotations and 50%+ fair play compliance', () => {
+      const players: Player[] = [
+        createMockPlayer('gk1', 'Keeper One', ['Goalkeeper'], { isFixedPosition: true, fixedPosition: 'GK' }),
+        createMockPlayer('p2', 'Def One', ['Defence']),
+        createMockPlayer('p3', 'Def Two', ['Defence']),
+        createMockPlayer('p4', 'Mid One', ['Midfield']),
+        createMockPlayer('p5', 'Mid Two', ['Midfield']),
+        createMockPlayer('p6', 'Mid Three', ['Midfield']),
+        createMockPlayer('p7', 'Att One', ['Attack']),
+        createMockPlayer('p8', 'Sub Def', ['Defence']),
+        createMockPlayer('p9', 'Sub Mid', ['Midfield']),
+      ];
+
+      const settings = createMockSettings({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 9,
+        matchPeriodCount: 1,
+        periodDurationMinutes: 50,
+        midPeriodSubIntervalMinutes: 12.5,
+        targetGameTimePercent: 50,
+      });
+
+      const fixture = createMockFixture({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 9,
+        matchPeriodCount: 1,
+        periodDurationMinutes: 50,
+        midPeriodSubIntervalMinutes: 12.5,
+      });
+
+      const squad = generateFairRotation(fixture, players, settings);
+      assert.equal(squad.lineupsByPeriod.length, 1, 'Whole Match mode must have exactly 1 continuous period');
+      assert.ok(squad.plannedInGameSubs && squad.plannedInGameSubs.length >= 6, 'Should generate multi-window rolling subs across the 50m match (12.5m, 25m, 37.5m)');
+
+      // Every planned sub must be valid in chronological order
+      const validSubs = filterActivePlannedInGameSubs(squad);
+      assert.equal(validSubs.length, squad.plannedInGameSubs!.length, 'All generated whole-match multi-window subs must be chronologically valid');
+
+      // Every player must meet the 50% fair play target
+      const stats = calculateMatchStats(squad, players, settings, undefined, fixture);
+      stats.forEach((st) => {
+        assert.equal(
+          st.meetsTarget,
+          true,
+          `Player ${st.player.name} (${st.minutesPlayed}m / ${st.gameTimePercent}%) should meet 50% fair play target in 1-period whole match`
+        );
+      });
+
+      // Verify WhatsApp announcement formats 1-period whole match cleanly
+      const announcement = generateWhatsAppAnnouncement({ ...fixture, matchSquad: squad }, players, settings);
+      assert.ok(announcement.includes('Whole Match (50 mins continuous)'));
+      assert.ok(announcement.includes("Min 13'"));
+    });
   });
 
 });

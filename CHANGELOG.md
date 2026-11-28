@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Whole-Game Continuous Substitution Plan (`1 Period — Whole Match`)**:
+  - Added `1 Period (Whole Match — Continuous Sub Plan)` option in [`SettingsModal.tsx`](client/src/components/SettingsModal.tsx) and [`EditFixtureModal.tsx`](client/src/components/EditFixtureModal.tsx) (supporting match durations up to 120 minutes), along with a 1-click **`⚡ Whole Match Plan`** toggle in [`LiveMatchModal.tsx`](client/src/components/LiveMatchModal.tsx) and the mobile Touchline Console ([`mobile/app/(tabs)/index.tsx`](mobile/app/(tabs)/index.tsx), [`mobile/app/live-match.tsx`](mobile/app/live-match.tsx), `setWholeMatchMode` in [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx)).
+  - Enhanced [`rotationService.ts`](server/src/services/rotationService.ts) (`generateFairRotation`, `buildPlannedInGameSubs`, `reconcileMatchSquadPlannedSubs`, `generateWhatsAppAnnouncement`) to generate multi-window rolling substitutions across a single continuous whole-match period with full fair-play minute tracking and unit test coverage in [`rotationService.test.ts`](server/src/tests/rotationService.test.ts).
 - **Project Subagent Configuration (`.agents/agents/`)**:
   - Configured five specialized subagent definitions in `.agents/agents/` to support parallel and domain-isolated engineering workflows across the monorepo:
     - [`fullstack-specialist.md`](.agents/agents/fullstack-specialist.md): Web client (`client/`, `admin/`), Express/Firestore backend (`server/`), and shared algorithms (`packages/shared/`).
@@ -23,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Unified the Pocket-Safe Period Clock, OS background substitution alarms, live scoreboard with goal scorer attribution, 1-tap scheduled and custom in-game substitutions, injury/call-off rebalancing, and read-only starting pitch/bench preview directly onto the main `Live Match` tab ([`mobile/app/(tabs)/index.tsx`](mobile/app/(tabs)/index.tsx)).
   - Streamlined the bottom tab navigation ([`mobile/app/(tabs)/_layout.tsx`](mobile/app/(tabs)/_layout.tsx)) to two focused touchline tabs (`⏱️ Live Match` and `🌐 Web & Account`), hiding heavy pre-match planning routes (`matrix`, `squad`, `fixtures`, `dashboard`) behind [`WebPlannerHandoffScreen.tsx`](mobile/src/components/WebPlannerHandoffScreen.tsx).
   - Added `openWebPlanner` in [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx) and redesigned [`mobile/app/(tabs)/teams.tsx`](mobile/app/(tabs)/teams.tsx) to hand off complex squad, fixture, holiday, formation, and season matrix management to the full SubShuffle Web Planner while retaining active team switching, support tickets, and Google Play compliant account deletion.
+
+### Fixed
+- **Second-Half / Cross-Period Lineup Continuity After Live Substitutions**:
+  - Fixed [`MatchdayContext.tsx`](client/src/context/MatchdayContext.tsx) (`executeLiveSubstitution`), [`LiveMatchModal.tsx`](client/src/components/LiveMatchModal.tsx) (`handleSelectPeriod`), and [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx) (`executePlannedSub`, `executeImmediateCustomSub`, `applySuggestedPlansToSchedule`) so live and scheduled substitutions executed in Period 1 automatically carry forward to unstarted subsequent periods (`Period 2+`), preventing the team from reverting or transitioning to a different set of players at half-time.
 
 ## [1.12.5] - 2026-11-10
 

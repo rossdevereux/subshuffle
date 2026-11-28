@@ -601,27 +601,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
               <select
                 value={formData.matchPeriodCount}
-                onChange={(e) =>
-                  setFormData({ ...formData, matchPeriodCount: parseInt(e.target.value, 10) })
-                }
+                onChange={(e) => {
+                  const nextPeriods = parseInt(e.target.value, 10);
+                  const prevPeriods = formData.matchPeriodCount || 2;
+                  const prevDuration = formData.periodDurationMinutes || 25;
+                  const totalMins = prevPeriods * prevDuration;
+                  const nextDuration =
+                    nextPeriods === 1 && prevPeriods > 1
+                      ? totalMins
+                      : nextPeriods > 1 && prevPeriods === 1 && prevDuration >= 30
+                      ? Math.round((prevDuration / nextPeriods) * 2) / 2
+                      : prevDuration;
+                  setFormData({
+                    ...formData,
+                    matchPeriodCount: nextPeriods,
+                    periodDurationMinutes: nextDuration,
+                    ...(nextPeriods === 1
+                      ? {
+                          subTimingMode: 'in_game_rolling',
+                          preserveLineupAcrossBreaks: true,
+                          midPeriodSubIntervalMinutes:
+                            formData.midPeriodSubIntervalMinutes ||
+                            Math.max(5, Math.round((nextDuration / 4) * 2) / 2),
+                        }
+                      : {}),
+                  });
+                }}
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-medium focus:outline-none focus:border-indigo-500"
               >
+                <option value="1">1 Period (Whole Match — Continuous Sub Plan)</option>
                 <option value="2">2 Periods (Halves) - Default</option>
                 <option value="4">4 Periods (Quarters)</option>
                 <option value="3">3 Periods (Thirds)</option>
               </select>
-              <span className="text-[10px] text-slate-500">Halves default</span>
+              <span className="text-[10px] text-slate-500">
+                {formData.matchPeriodCount === 1 ? 'Single continuous game plan' : 'Halves default'}
+              </span>
             </div>
 
             <div>
               <label className="block text-slate-400 font-semibold mb-1">
-                {t('settings.periodDuration')}
+                {formData.matchPeriodCount === 1 ? 'Whole Match Duration (mins)' : t('settings.periodDuration')}
               </label>
               <input
                 type="number"
                 step="0.5"
                 min="5"
-                max="45"
+                max="120"
                 value={formData.periodDurationMinutes}
                 onChange={(e) =>
                   setFormData({
@@ -699,18 +725,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const prevPeriods = formData.matchPeriodCount || 2;
+                  const prevDuration = formData.periodDurationMinutes || 25;
                   setFormData({
                     ...formData,
+                    matchPeriodCount: prevPeriods === 1 ? 2 : prevPeriods,
+                    periodDurationMinutes:
+                      prevPeriods === 1 && prevDuration >= 30
+                        ? Math.round((prevDuration / 2) * 2) / 2
+                        : prevDuration,
                     subTimingMode: 'at_breaks',
                     preserveLineupAcrossBreaks: false,
-                  })
-                }
+                  });
+                }}
                 className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                  (formData.subTimingMode || 'at_breaks') === 'at_breaks' && !formData.preserveLineupAcrossBreaks
+                  formData.matchPeriodCount !== 1 &&
+                  (formData.subTimingMode || 'at_breaks') === 'at_breaks' &&
+                  !formData.preserveLineupAcrossBreaks
                     ? 'bg-indigo-600/20 border-indigo-500/60 text-white shadow-sm'
                     : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
@@ -734,7 +769,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   })
                 }
                 className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                  formData.subTimingMode === 'in_game_rolling' || formData.preserveLineupAcrossBreaks
+                  formData.matchPeriodCount !== 1 &&
+                  (formData.subTimingMode === 'in_game_rolling' || formData.preserveLineupAcrossBreaks)
                     ? 'bg-emerald-600/20 border-emerald-500/60 text-white shadow-sm'
                     : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
@@ -745,6 +781,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <div className="text-[10px] text-slate-400 leading-tight mt-0.5">
                   Carry over lineup across breaks; rotate bench mid-half
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const prevPeriods = formData.matchPeriodCount || 2;
+                  const prevDuration = formData.periodDurationMinutes || 25;
+                  const wholeMatchDuration =
+                    prevPeriods > 1 ? prevPeriods * prevDuration : prevDuration;
+                  setFormData({
+                    ...formData,
+                    matchPeriodCount: 1,
+                    periodDurationMinutes: wholeMatchDuration,
+                    subTimingMode: 'in_game_rolling',
+                    preserveLineupAcrossBreaks: true,
+                    midPeriodSubIntervalMinutes:
+                      formData.midPeriodSubIntervalMinutes ||
+                      Math.max(5, Math.round((wholeMatchDuration / 4) * 2) / 2),
+                  });
+                }}
+                className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                  formData.matchPeriodCount === 1
+                    ? 'bg-sky-600/20 border-sky-500/60 text-white shadow-sm'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <div className="font-bold text-[11px] text-sky-300 flex items-center gap-1">
+                  <span>Whole Game Plan</span>
+                  <span className="text-[9px] px-1 py-0.2 rounded bg-sky-500/20 text-sky-400 font-mono">1 Period</span>
+                </div>
+                <div className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                  Remove periods; treat match as one continuous sub plan
                 </div>
               </button>
             </div>

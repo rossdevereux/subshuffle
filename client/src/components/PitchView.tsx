@@ -194,7 +194,9 @@ export const PitchView: React.FC<PitchViewProps> = ({ onOpenSquadSelector, onAut
   };
 
   const periodDisplayName =
-    effectivePeriodCount === 2
+    effectivePeriodCount === 1
+      ? `Whole Match (${activeFixture?.periodDurationMinutes || settings.periodDurationMinutes || 50}m Continuous)`
+      : effectivePeriodCount === 2
       ? activePeriod === 1
         ? 'First Half (Period 1)'
         : 'Second Half (Period 2)'
@@ -237,7 +239,7 @@ export const PitchView: React.FC<PitchViewProps> = ({ onOpenSquadSelector, onAut
         {/* Halves / Period Selector Tabs */}
         <div className="flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-800/80 shrink-0">
           <span className="text-[10px] uppercase font-bold text-slate-400 px-2 hidden sm:inline whitespace-nowrap">
-            {effectivePeriodCount === 2 ? 'Halves:' : 'Periods:'}
+            {effectivePeriodCount === 1 ? 'Match:' : effectivePeriodCount === 2 ? 'Halves:' : 'Periods:'}
           </span>
           {periods.map((p) => (
             <button
@@ -250,7 +252,13 @@ export const PitchView: React.FC<PitchViewProps> = ({ onOpenSquadSelector, onAut
                   : 'text-slate-400 hover:text-white hover:bg-slate-800'
               }`}
             >
-              {effectivePeriodCount === 2 ? (p === 1 ? t('lineup.firstHalf') : t('lineup.secondHalf')) : t('lineup.periodN', { period: p })}
+              {effectivePeriodCount === 1
+                ? `Whole Match (${activeFixture?.periodDurationMinutes || settings.periodDurationMinutes || 50}m)`
+                : effectivePeriodCount === 2
+                ? p === 1
+                  ? t('lineup.firstHalf')
+                  : t('lineup.secondHalf')
+                : t('lineup.periodN', { period: p })}
             </button>
           ))}
         </div>

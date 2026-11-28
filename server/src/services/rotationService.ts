@@ -847,9 +847,11 @@ export const generateFairRotation = (
     });
   }
 
-  // Generate scheduled in-game rolling substitutions when continuity or in-game rolling mode is active
+  // Generate scheduled in-game rolling substitutions when continuity, in-game rolling, or 1-period whole match mode is active
   const plannedInGameSubs: PlannedInGameSub[] =
-    shouldPreserveLineup || subTimingMode === 'in_game_rolling'
+    shouldPreserveLineup ||
+    subTimingMode === 'in_game_rolling' ||
+    (periodCount === 1 && selectedPlayers.length > pitchCount)
       ? buildPlannedInGameSubs(
           lineupsByPeriod,
           selectedPlayers,
@@ -899,10 +901,12 @@ export const buildPlannedInGameSubs = (
 ): PlannedInGameSub[] => {
   const periodCount = fixture.matchPeriodCount || settings.matchPeriodCount || 2;
   const duration = fixture.periodDurationMinutes || settings.periodDurationMinutes || 25;
+  const defaultInterval =
+    periodCount === 1 ? Math.max(5, Math.round((duration / 4) * 2) / 2) : duration / 2;
   const targetInterval =
     fixture.midPeriodSubIntervalMinutes ??
     settings.midPeriodSubIntervalMinutes ??
-    duration / 2;
+    defaultInterval;
 
   const restedSet = new Set(restedPlayerIds);
   const activeSelectedPlayers = selectedPlayers.filter(
@@ -919,107 +923,127 @@ export const buildPlannedInGameSubs = (
     const lineup = lineupsByPeriod.find((l) => l.period === period);
     if (!lineup || lineup.subs.length === 0) continue;
 
-    const benchSubIds = lineup.subs.filter(
+    const simBenchIds = lineup.subs.filter(
       (id) => activeSelectedSet.has(id) && !restedSet.has(id) && !departedPlayerIds.has(id)
     );
-    if (benchSubIds.length === 0) continue;
+    if (simBenchIds.length === 0) continue;
 
-    const availableOutfield = lineup.onPitch.filter(
-      (op) =>
-        activeSelectedSet.has(op.playerId) &&
-        !restedSet.has(op.playerId) &&
-        !departedPlayerIds.has(op.playerId) &&
-        !fixedMap.has(op.playerId)
-    );
+    const simOnPitch = lineup.onPitch.map((op) => ({ ...op }));
 
-    if (availableOutfield.length === 0) continue;
+    const windowMinutes: number[] = [];
+    if (periodCount === 1) {
+      const safeStep = Math.max(3, targetInterval);
+      for (let m = safeStep; m < duration; m += safeStep) {
+        windowMinutes.push(m);
+      }
+      if (windowMinutes.length === 0) {
+        windowMinutes.push(duration / 2);
+      }
+    } else {
+      windowMinutes.push(targetInterval);
+    }
 
-    // Sort outfield candidates to sub off:
-    // 1. Players subbed off fewest times this match (ensures bench time is rotated fairly)
-    // 2. Goalkeepers are last priority to sub off
-    // 3. Historical minutes tie-breaker
-    availableOutfield.sort((a, b) => {
-      const aCount = subbedOffCounts.get(a.playerId) || 0;
-      const bCount = subbedOffCounts.get(b.playerId) || 0;
-      if (aCount !== bCount) return aCount - bCount;
+    for (const winMinute of windowMinutes) {
+      const availableOutfield = simOnPitch.filter(
+        (op) =>
+          activeSelectedSet.has(op.playerId) &&
+          !restedSet.has(op.playerId) &&
+          !departedPlayerIds.has(op.playerId) &&
+          !fixedMap.has(op.playerId)
+      );
 
-      const aIsGk = positionToBroad(a.position) === 'Goalkeeper' ? 1 : 0;
-      const bIsGk = positionToBroad(b.position) === 'Goalkeeper' ? 1 : 0;
-      if (aIsGk !== bIsGk) return aIsGk - bIsGk;
+      if (availableOutfield.length === 0 || simBenchIds.length === 0) continue;
 
-      const aPl = playerMap.get(a.playerId);
-      const bPl = playerMap.get(b.playerId);
-      return (bPl?.totalMinutesPlayed || 0) - (aPl?.totalMinutesPlayed || 0);
-    });
+      // Sort outfield candidates to sub off:
+      // 1. Players subbed off fewest times this match (ensures bench time is rotated fairly)
+      // 2. Goalkeepers are last priority to sub off
+      // 3. Historical minutes tie-breaker
+      availableOutfield.sort((a, b) => {
+        const aCount = subbedOffCounts.get(a.playerId) || 0;
+        const bCount = subbedOffCounts.get(b.playerId) || 0;
+        if (aCount !== bCount) return aCount - bCount;
 
-    const subsToRotateCount = Math.min(benchSubIds.length, availableOutfield.length);
-    const chosenOutfield = availableOutfield.slice(0, subsToRotateCount);
-    const chosenSubs = benchSubIds
-      .slice(0, subsToRotateCount)
-      .map((id) => playerMap.get(id))
-      .filter((p): p is Player => Boolean(p));
+        const aIsGk = positionToBroad(a.position) === 'Goalkeeper' ? 1 : 0;
+        const bIsGk = positionToBroad(b.position) === 'Goalkeeper' ? 1 : 0;
+        if (aIsGk !== bIsGk) return aIsGk - bIsGk;
 
-    const weights: number[][] = chosenSubs.map((subPl) =>
-      chosenOutfield.map((outfieldSlot) =>
-        getPositionPreferenceScore(
-          subPl,
-          positionToBroad(outfieldSlot.position),
-          outfieldSlot.position
+        const aPl = playerMap.get(a.playerId);
+        const bPl = playerMap.get(b.playerId);
+        return (bPl?.totalMinutesPlayed || 0) - (aPl?.totalMinutesPlayed || 0);
+      });
+
+      const subsToRotateCount = Math.min(simBenchIds.length, availableOutfield.length);
+      const chosenOutfield = availableOutfield.slice(0, subsToRotateCount);
+      const chosenSubs = simBenchIds
+        .slice(0, subsToRotateCount)
+        .map((id) => playerMap.get(id))
+        .filter((p): p is Player => Boolean(p));
+
+      const weights: number[][] = chosenSubs.map((subPl) =>
+        chosenOutfield.map((outfieldSlot) =>
+          getPositionPreferenceScore(
+            subPl,
+            positionToBroad(outfieldSlot.position),
+            outfieldSlot.position
+          )
         )
-      )
-    );
+      );
 
-    const assignments = maxWeightBipartiteMatching(weights);
-    const assignedOutfieldIndices = new Set<number>();
-    const unassignedSubs: Player[] = [];
+      const assignments = maxWeightBipartiteMatching(weights);
+      const assignedOutfieldIndices = new Set<number>();
+      const unassignedSubs: Player[] = [];
+      const windowPairs: { outSlot: { playerId: string; position: string }; subPl: Player }[] = [];
 
-    chosenSubs.forEach((subPl, subIdx) => {
-      const slotIdx = assignments[subIdx];
-      if (
-        slotIdx !== undefined &&
-        slotIdx >= 0 &&
-        slotIdx < chosenOutfield.length &&
-        !assignedOutfieldIndices.has(slotIdx)
-      ) {
-        assignedOutfieldIndices.add(slotIdx);
-        const outSlot = chosenOutfield[slotIdx];
+      chosenSubs.forEach((subPl, subIdx) => {
+        const slotIdx = assignments[subIdx];
+        if (
+          slotIdx !== undefined &&
+          slotIdx >= 0 &&
+          slotIdx < chosenOutfield.length &&
+          !assignedOutfieldIndices.has(slotIdx)
+        ) {
+          assignedOutfieldIndices.add(slotIdx);
+          windowPairs.push({ outSlot: chosenOutfield[slotIdx], subPl });
+        } else {
+          unassignedSubs.push(subPl);
+        }
+      });
+
+      chosenOutfield.forEach((outSlot, slotIdx) => {
+        if (!assignedOutfieldIndices.has(slotIdx) && unassignedSubs.length > 0) {
+          const subPl = unassignedSubs.shift()!;
+          windowPairs.push({ outSlot, subPl });
+        }
+      });
+
+      for (const { outSlot, subPl } of windowPairs) {
         const outPl = playerMap.get(outSlot.playerId);
-
         plannedInGameSubs.push({
           period,
-          targetMinute: targetInterval,
-          matchMinute: (period - 1) * duration + Math.round(targetInterval),
+          targetMinute: winMinute,
+          matchMinute: (period - 1) * duration + Math.round(winMinute),
           playerOutId: outSlot.playerId,
           playerOutName: outPl?.name,
           playerInId: subPl.id,
           playerInName: subPl.name,
           position: outSlot.position,
-          reason: 'Mid-period rolling substitution',
+          reason:
+            periodCount === 1
+              ? 'Continuous whole-match rolling substitution'
+              : 'Mid-period rolling substitution',
         });
         subbedOffCounts.set(outSlot.playerId, (subbedOffCounts.get(outSlot.playerId) || 0) + 1);
-      } else {
-        unassignedSubs.push(subPl);
-      }
-    });
 
-    chosenOutfield.forEach((outSlot, slotIdx) => {
-      if (!assignedOutfieldIndices.has(slotIdx) && unassignedSubs.length > 0) {
-        const subPl = unassignedSubs.shift()!;
-        const outPl = playerMap.get(outSlot.playerId);
-        plannedInGameSubs.push({
-          period,
-          targetMinute: targetInterval,
-          matchMinute: (period - 1) * duration + Math.round(targetInterval),
-          playerOutId: outSlot.playerId,
-          playerOutName: outPl?.name,
-          playerInId: subPl.id,
-          playerInName: subPl.name,
-          position: outSlot.position,
-          reason: 'Mid-period rolling substitution',
-        });
-        subbedOffCounts.set(outSlot.playerId, (subbedOffCounts.get(outSlot.playerId) || 0) + 1);
+        // Advance simulated pitch/bench state for multi-window periods (e.g. 1-period whole match)
+        const pIdx = simOnPitch.findIndex((op) => op.playerId === outSlot.playerId);
+        const bIdx = simBenchIds.findIndex((id) => id === subPl.id);
+        if (pIdx !== -1 && bIdx !== -1) {
+          simOnPitch[pIdx] = { playerId: subPl.id, position: outSlot.position };
+          simBenchIds.splice(bIdx, 1);
+          simBenchIds.push(outSlot.playerId);
+        }
       }
-    });
+    }
   }
 
   return plannedInGameSubs;
@@ -1036,12 +1060,13 @@ export const reconcileMatchSquadPlannedSubs = (
   players: Player[],
   settings: TeamSettings
 ): MatchSquad => {
+  const periodCount = fixture.matchPeriodCount || settings.matchPeriodCount || 2;
   const subTimingMode: SubstitutionTimingMode =
     fixture.subTimingMode || settings.subTimingMode || 'at_breaks';
   const shouldPreserveLineup =
     fixture.preserveLineupAcrossBreaks ??
     settings.preserveLineupAcrossBreaks ??
-    subTimingMode === 'in_game_rolling';
+    (subTimingMode === 'in_game_rolling' || periodCount === 1);
 
   const hasExistingPlannedSubs = Boolean(
     matchSquad.plannedInGameSubs && matchSquad.plannedInGameSubs.length > 0
@@ -1110,7 +1135,6 @@ export const reconcileMatchSquadPlannedSubs = (
   );
 
   const finalPlannedSubs: PlannedInGameSub[] = [];
-  const periodCount = fixture.matchPeriodCount || settings.matchPeriodCount || 2;
 
   for (let p = 1; p <= periodCount; p++) {
     if (executedPeriods.has(p)) {
@@ -1593,7 +1617,7 @@ export const generateSuggestedSubstitutions = (
   const fixedMap = getFixedPositionsMap(fixture, players);
   const fixedPlayerIds = new Set(fixedMap.keys());
 
-  const safeInterval = Math.max(5, Math.min(25, intervalMinutes));
+  const safeInterval = Math.max(3, Math.min(45, intervalMinutes));
   const subsPerWindowOpt: SubsPerWindowOption = options?.subsPerWindow ?? 'auto';
   const ensureEveryoneSubbedOnce = Boolean(options?.ensureEveryoneSubbedOnce);
 
@@ -2259,7 +2283,9 @@ export const generateWhatsAppAnnouncement = (
   const pitchCount = fixture.pitchPlayerCount || settings.pitchPlayerCount || 7;
 
   const periodLabel =
-    periodCount === 2
+    periodCount === 1
+      ? `Whole Match (${duration} mins continuous)`
+      : periodCount === 2
       ? `2 Halves × ${duration} mins`
       : `${periodCount} Periods × ${duration} mins`;
 
@@ -2302,6 +2328,7 @@ export const generateWhatsAppAnnouncement = (
   const mapsText = fixture.mapsUrl ? `\n🗺️ *Google Maps Link:* ${fixture.mapsUrl}` : '';
 
   const isRolling =
+    periodCount === 1 ||
     fixture.subTimingMode === 'in_game_rolling' ||
     fixture.preserveLineupAcrossBreaks ||
     settings.subTimingMode === 'in_game_rolling' ||
@@ -2313,9 +2340,10 @@ export const generateWhatsAppAnnouncement = (
     isRolling && activePlannedSubs.length > 0
       ? `\n⏱️ *PLANNED IN-GAME ROLLING SUBS*\n` +
         activePlannedSubs
-          .map(
-            (s) =>
-              `• Half ${s.period} (~${s.targetMinute}m / Min ${s.matchMinute}): ${s.playerInName || 'Sub'} ➔ ${s.playerOutName || 'Player'} (${s.position})`
+          .map((s) =>
+            periodCount === 1
+              ? `• Min ${s.matchMinute}' (~${s.targetMinute}m): ${s.playerInName || 'Sub'} ➔ ${s.playerOutName || 'Player'} (${s.position})`
+              : `• Half ${s.period} (~${s.targetMinute}m / Min ${s.matchMinute}): ${s.playerInName || 'Sub'} ➔ ${s.playerOutName || 'Player'} (${s.position})`
           )
           .join('\n') +
         '\n'

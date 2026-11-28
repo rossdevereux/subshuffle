@@ -25,6 +25,7 @@ export default function LiveMatchScreen() {
     players,
     activePeriod,
     setActivePeriod,
+    setWholeMatchMode,
     isTimerRunning,
     elapsedSeconds,
     periodDurationSeconds,
@@ -46,13 +47,22 @@ export default function LiveMatchScreen() {
   const [selectedPotmIds, setSelectedPotmIds] = useState<string[]>(() =>
     getFixturePotmIds(activeFixture)
   );
+  const [showWholeMatchSubList, setShowWholeMatchSubList] = useState<boolean>(false);
 
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const periodCount =
     activeFixture.matchPeriodCount || activeTeam.settings.matchPeriodCount || 2;
-  const plannedSubs = (activeFixture.matchSquad?.plannedInGameSubs || []).filter(
-    (s) => s.period === activePeriod
+  const isWholeMatchMode = periodCount === 1;
+  const allPlannedSubs = [...(activeFixture.matchSquad?.plannedInGameSubs || [])].sort(
+    (a, b) =>
+      (a.matchMinute || a.targetMinute) - (b.matchMinute || b.targetMinute) ||
+      a.period - b.period ||
+      a.targetMinute - b.targetMinute
   );
+  const plannedSubs =
+    isWholeMatchMode || showWholeMatchSubList
+      ? allPlannedSubs
+      : allPlannedSubs.filter((s) => s.period === activePeriod);
 
   const homeScore = activeFixture.homeScore ?? 0;
   const awayScore = activeFixture.awayScore ?? 0;
@@ -142,33 +152,84 @@ export default function LiveMatchScreen() {
         </View>
       </View>
 
-      {/* Period Switcher */}
-      <View style={styles.periodRow}>
-        {Array.from({ length: periodCount }, (_, i) => i + 1).map((p) => (
-          <Pressable
-            key={p}
-            style={[styles.periodPill, activePeriod === p && styles.periodPillActive]}
-            onPress={async () => {
+      {/* Whole Match Mode vs 2 Halves Toggle & Period Switcher */}
+      <View style={styles.modeToggleRow}>
+        <Pressable
+          style={[styles.modeTogglePill, isWholeMatchMode && styles.modeTogglePillActive]}
+          onPress={async () => {
+            if (!isWholeMatchMode) {
               await resetPeriodTimer();
-              setActivePeriod(p);
-            }}
+              await setWholeMatchMode(true);
+            }
+          }}
+        >
+          <Text
+            style={[
+              styles.modeTogglePillText,
+              isWholeMatchMode && styles.modeTogglePillTextActive,
+            ]}
           >
-            <Text
-              style={[
-                styles.periodPillText,
-                activePeriod === p && styles.periodPillTextActive,
-              ]}
-            >
-              {periodCount === 2 ? (p === 1 ? '1st Half' : '2nd Half') : `Period ${p}`}
-            </Text>
-          </Pressable>
-        ))}
+            ⏱️ Whole Match (No Periods)
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.modeTogglePill, !isWholeMatchMode && styles.modeTogglePillActive]}
+          onPress={async () => {
+            if (isWholeMatchMode) {
+              await resetPeriodTimer();
+              await setWholeMatchMode(false);
+            }
+          }}
+        >
+          <Text
+            style={[
+              styles.modeTogglePillText,
+              !isWholeMatchMode && styles.modeTogglePillTextActive,
+            ]}
+          >
+            2 Halves
+          </Text>
+        </Pressable>
       </View>
+
+      {isWholeMatchMode ? (
+        <View style={styles.wholeMatchBadgeBanner}>
+          <Text style={styles.wholeMatchBadgeText}>
+            ⏱️ WHOLE MATCH CONTINUOUS PLAN • TARGET {Math.floor(periodDurationSeconds / 60)}:00
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.periodRow}>
+          {Array.from({ length: periodCount }, (_, i) => i + 1).map((p) => (
+            <Pressable
+              key={p}
+              style={[styles.periodPill, activePeriod === p && styles.periodPillActive]}
+              onPress={async () => {
+                await resetPeriodTimer();
+                setActivePeriod(p);
+              }}
+            >
+              <Text
+                style={[
+                  styles.periodPillText,
+                  activePeriod === p && styles.periodPillTextActive,
+                ]}
+              >
+                {periodCount === 2 ? (p === 1 ? '1st Half' : '2nd Half') : `Period ${p}`}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
       {/* Pocket-Safe Stopwatch */}
       <View style={styles.timerCard}>
         <Text style={styles.periodLabel}>
-          PERIOD {activePeriod} • TARGET {Math.floor(periodDurationSeconds / 60)}:00
+          {isWholeMatchMode
+            ? `⏱️ WHOLE MATCH CONTINUOUS PLAN • TARGET ${Math.floor(
+                periodDurationSeconds / 60
+              )}:00`
+            : `PERIOD ${activePeriod} • TARGET ${Math.floor(periodDurationSeconds / 60)}:00`}
         </Text>
         <Text style={styles.stopwatchDigits}>{formatStopwatch(elapsedSeconds)}</Text>
 
@@ -199,24 +260,52 @@ export default function LiveMatchScreen() {
       <View style={styles.subsSection}>
         <View style={styles.subsSectionHeader}>
           <Text style={styles.sectionTitle}>
-            Substitutions (Period {activePeriod})
+            {isWholeMatchMode
+              ? 'Whole Match Continuous Sub Plan'
+              : showWholeMatchSubList
+              ? 'Whole Match Sub List (All Periods)'
+              : `Substitutions (Period ${activePeriod})`}
           </Text>
-          <Pressable
-            style={styles.addLiveSubBtn}
-            onPress={() => {
-              setLiveSubOffId('');
-              setLiveSubOnId('');
-              setCustomLiveSubModalOpen(true);
-            }}
-          >
-            <Text style={styles.addLiveSubBtnText}>⚡ Sub Now (Custom)</Text>
-          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {!isWholeMatchMode && (
+              <Pressable
+                style={[
+                  styles.addLiveSubBtn,
+                  {
+                    backgroundColor: showWholeMatchSubList ? '#064e3b' : '#1e293b',
+                  },
+                ]}
+                onPress={() => setShowWholeMatchSubList((prev) => !prev)}
+              >
+                <Text style={styles.addLiveSubBtnText}>
+                  {showWholeMatchSubList ? '📋 Period Subs' : '⏱️ Whole Match Sub List'}
+                </Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={styles.addLiveSubBtn}
+              onPress={() => {
+                setLiveSubOffId('');
+                setLiveSubOnId('');
+                setCustomLiveSubModalOpen(true);
+              }}
+            >
+              <Text style={styles.addLiveSubBtnText}>⚡ Sub Now (Custom)</Text>
+            </Pressable>
+          </View>
         </View>
 
         {plannedSubs.map((sub) => {
           const offPlayer = playerMap.get(sub.offPlayerId);
           const onPlayer = playerMap.get(sub.onPlayerId);
-          const isDue = elapsedSeconds >= sub.targetMinute * 60 && !sub.executed;
+          const displayMinute =
+            isWholeMatchMode || showWholeMatchSubList
+              ? sub.matchMinute || sub.targetMinute
+              : sub.targetMinute;
+          const isDue =
+            (sub.period === activePeriod || isWholeMatchMode) &&
+            elapsedSeconds >= sub.targetMinute * 60 &&
+            !sub.executed;
 
           return (
             <View
@@ -228,11 +317,12 @@ export default function LiveMatchScreen() {
               ]}
             >
               <View style={styles.subInfo}>
-                <Text style={styles.subMinuteBadge}>{sub.targetMinute}&apos;</Text>
+                <Text style={styles.subMinuteBadge}>{displayMinute}&apos;</Text>
                 <View>
                   <Text style={styles.subOnText}>🟢 ON: {onPlayer?.name || sub.onPlayerId}</Text>
                   <Text style={styles.subOffText}>
                     🔴 OFF: {offPlayer?.name || sub.offPlayerId} ({sub.position})
+                    {!isWholeMatchMode && showWholeMatchSubList ? ` • P${sub.period}` : ''}
                   </Text>
                 </View>
               </View>
@@ -551,6 +641,50 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '900',
     paddingHorizontal: 8,
+  },
+  modeToggleRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  modeTogglePill: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#1e293b',
+  },
+  modeTogglePillActive: {
+    backgroundColor: '#0284c7',
+    borderColor: '#38bdf8',
+  },
+  modeTogglePillText: {
+    color: '#94a3b8',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  modeTogglePillTextActive: {
+    color: '#f8fafc',
+    fontWeight: '900',
+  },
+  wholeMatchBadgeBanner: {
+    backgroundColor: '#064e3b',
+    borderColor: '#10b981',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  wholeMatchBadgeText: {
+    color: '#a7f3d0',
+    fontWeight: '900',
+    fontSize: 12,
+    letterSpacing: 0.5,
   },
   periodRow: {
     flexDirection: 'row',

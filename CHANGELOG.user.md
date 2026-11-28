@@ -2,9 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+- **Whole-Game Continuous Sub Plan (No Periods)**:
+  - Coaches can now remove halves/periods and run any fixture as a single **Whole Match Continuous Sub Plan** (in **Settings ⚙️**, **Edit Fixture**, or with one tap inside the **Live Match** console on web and mobile), scheduling rolling substitutions smoothly from kick-off to full-time.
+
 ### Improved
 - **Streamlined Touchline Live Match Companion**:
   - The mobile app is now a focused **Touchline Live Match Companion**, putting the pocket-safe match clock, background substitution alarms, live score counter, injury rebalancing, and 1-tap rolling substitutions front and centre on matchday, with 1-tap links on the **Web & Account** tab to open the full SubShuffle Web Planner for mid-week squad, holiday, and formation planning.
+
+### Fixed
+- **Seamless Half-Time Lineup Continuity**:
+  - Making substitutions during the first half now automatically carries your active on-pitch lineup and bench forward into the second half, so your team never resets or scrambles into a different set of players at half-time.
 
 ## [1.12.5] - 2026-11-10
 

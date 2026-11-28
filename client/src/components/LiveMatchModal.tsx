@@ -83,6 +83,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
     settings,
     players,
     getSuggestedSubs,
+    updateFixture,
     updateFixtureScore,
     updateLiveMatchState,
     updateMatchSquad,
@@ -457,9 +458,95 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       subLog: activeFixture.liveMatchState?.subLog || [],
     };
 
+    // If advancing to an unstarted subsequent period and lineup continuity / live subs are active,
+    // ensure the new period starts with the exact players who finished the previous period on the pitch.
+    let carriedSquad = undefined;
+    const shouldPreserveLineup = Boolean(
+      activeFixture.preserveLineupAcrossBreaks ??
+        settings.preserveLineupAcrossBreaks ??
+        ((activeFixture.subTimingMode || settings.subTimingMode) === 'in_game_rolling' ||
+          (activeFixture.liveMatchState?.subLog && activeFixture.liveMatchState.subLog.length > 0))
+    );
+
+    if (
+      p > activePeriod &&
+      !(targetTimer.elapsedSeconds > 0) &&
+      shouldPreserveLineup &&
+      activeFixture.matchSquad &&
+      currentLineup
+    ) {
+      const targetLineup = activeFixture.matchSquad.lineupsByPeriod.find((l) => l.period === p);
+      if (targetLineup) {
+        const curPitchIds = currentLineup.onPitch.map((op) => op.playerId).sort().join(',');
+        const targetPitchIds = targetLineup.onPitch.map((op) => op.playerId).sort().join(',');
+        if (curPitchIds !== targetPitchIds) {
+          const nextLineups = activeFixture.matchSquad.lineupsByPeriod.map((l) =>
+            l.period === p
+              ? {
+                  ...l,
+                  onPitch: currentLineup.onPitch.map((op) => ({ ...op })),
+                  subs: [...currentLineup.subs],
+                }
+              : l
+          );
+          carriedSquad = {
+            ...activeFixture.matchSquad,
+            manualOverrides: true,
+            lineupsByPeriod: nextLineups,
+          };
+        }
+      }
+    }
+
     whistlePlayedWindow.current = -1;
     plannedWhistlesPlayed.current.clear();
-    await updateLiveMatchState(activeFixture.id, updatedLiveState);
+    await updateLiveMatchState(activeFixture.id, updatedLiveState, carriedSquad, true);
+  };
+
+  const handleConvertToWholeMatchPlan = async () => {
+    if (!activeFixture || !activeFixture.matchSquad) return;
+    const currentPeriods = activeFixture.matchPeriodCount || settings.matchPeriodCount || 2;
+    const currentDur = activeFixture.periodDurationMinutes || settings.periodDurationMinutes || 25;
+    const wholeMatchDuration = currentPeriods > 1 ? currentPeriods * currentDur : currentDur;
+
+    const baseLineup = currentLineup || activeFixture.matchSquad.lineupsByPeriod[0];
+    const singleLineup = baseLineup
+      ? [
+          {
+            period: 1,
+            onPitch: baseLineup.onPitch.map((op) => ({ ...op })),
+            subs: [...baseLineup.subs],
+          },
+        ]
+      : activeFixture.matchSquad.lineupsByPeriod.slice(0, 1);
+
+    const mergedPlannedSubs = (activeFixture.matchSquad.plannedInGameSubs || []).map((s) => {
+      const absMin =
+        s.matchMinute || (s.period - 1) * currentDur + Math.round(s.targetMinute);
+      return {
+        ...s,
+        period: 1,
+        targetMinute: absMin,
+        matchMinute: absMin,
+      };
+    });
+
+    const updatedSquad = {
+      ...activeFixture.matchSquad,
+      manualOverrides: true,
+      lineupsByPeriod: singleLineup,
+      plannedInGameSubs: mergedPlannedSubs.length > 0 ? mergedPlannedSubs : undefined,
+    };
+
+    setActivePeriod(1);
+    await updateFixture({
+      ...activeFixture,
+      matchPeriodCount: 1,
+      periodDurationMinutes: wholeMatchDuration,
+      subTimingMode: 'in_game_rolling',
+      preserveLineupAcrossBreaks: true,
+      matchSquad: updatedSquad,
+    });
   };
 
   const handleExecuteQuickSub = async (offId: string, onId: string, targetPos?: string) => {
@@ -655,7 +742,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
   const effectivePeriodCount = activeFixture?.matchPeriodCount || settings.matchPeriodCount || 2;
 
   const periodDisplayName =
-    effectivePeriodCount === 2
+    effectivePeriodCount === 1
+      ? `Whole Match (${periodDurationMins}m Continuous)`
+      : effectivePeriodCount === 2
       ? activePeriod === 1
         ? 'First Half (Period 1)'
         : 'Second Half (Period 2)'
@@ -1013,25 +1102,41 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
             )}
 
             {/* Period Switcher */}
-            <div className="flex items-center gap-2 pt-2 text-xs">
-              {Array.from({ length: effectivePeriodCount }, (_, i) => i + 1).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => handleSelectPeriod(p)}
-                  className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${
-                    activePeriod === p
-                      ? 'bg-sky-600 text-white shadow'
-                      : 'bg-slate-800/80 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {effectivePeriodCount === 2
-                    ? p === 1
-                      ? 'Half 1'
-                      : 'Half 2'
-                    : `Period ${p}`}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2 text-xs">
+              {effectivePeriodCount === 1 ? (
+                <span className="px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300 font-bold">
+                  ⏱️ Whole Match Continuous Plan ({periodDurationMins}m — No Period Breaks)
+                </span>
+              ) : (
+                <>
+                  {Array.from({ length: effectivePeriodCount }, (_, i) => i + 1).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => handleSelectPeriod(p)}
+                      className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${
+                        activePeriod === p
+                          ? 'bg-sky-600 text-white shadow'
+                          : 'bg-slate-800/80 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {effectivePeriodCount === 2
+                        ? p === 1
+                          ? 'Half 1'
+                          : 'Half 2'
+                        : `Period ${p}`}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={handleConvertToWholeMatchPlan}
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 font-semibold text-[11px] transition cursor-pointer"
+                    title="Remove period breaks and treat the match as a single continuous whole-game substitution plan"
+                  >
+                    ⚡ Whole Match Plan
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

@@ -30,6 +30,7 @@ export default function TouchlineLiveMatchConsoleScreen() {
     players,
     activePeriod,
     setActivePeriod,
+    setWholeMatchMode,
     activeFormation,
     isTimerRunning,
     elapsedSeconds,
@@ -84,16 +85,26 @@ export default function TouchlineLiveMatchConsoleScreen() {
 
   // Collapsible Pitch Preview state
   const [showPitchPreview, setShowPitchPreview] = useState<boolean>(true);
+  const [showWholeMatchSubList, setShowWholeMatchSubList] = useState<boolean>(false);
 
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const periodCount =
     activeFixture.matchPeriodCount || activeTeam.settings.matchPeriodCount || 2;
+  const isWholeMatchMode = periodCount === 1;
   const lineupsList = activeFixture.matchSquad?.lineupsByPeriod || [];
   const currentLineup =
     lineupsList.find((lp) => lp.period === activePeriod) || lineupsList[0];
 
-  const allPlannedSubs = activeFixture.matchSquad?.plannedInGameSubs || [];
-  const plannedSubsForPeriod = allPlannedSubs.filter((s) => s.period === activePeriod);
+  const allPlannedSubs = [...(activeFixture.matchSquad?.plannedInGameSubs || [])].sort(
+    (a, b) =>
+      (a.matchMinute || a.targetMinute) - (b.matchMinute || b.targetMinute) ||
+      a.period - b.period ||
+      a.targetMinute - b.targetMinute
+  );
+  const plannedSubsForPeriod =
+    isWholeMatchMode || showWholeMatchSubList
+      ? allPlannedSubs
+      : allPlannedSubs.filter((s) => s.period === activePeriod);
 
   const fixedMap = {
     ...(activeFixture.fixedPlayerPositions || {}),
@@ -203,36 +214,88 @@ export default function TouchlineLiveMatchConsoleScreen() {
         </View>
       </View>
 
-      {/* Period Selector Pills */}
-      <View style={styles.periodRow}>
-        {Array.from({ length: periodCount }, (_, i) => i + 1).map((p) => (
-          <Pressable
-            key={p}
-            style={[styles.periodPill, activePeriod === p && styles.periodPillActive]}
-            onPress={async () => {
-              if (activePeriod !== p) {
-                await resetPeriodTimer();
-                setActivePeriod(p);
-              }
-            }}
+      {/* Whole Match Mode vs 2 Halves Toggle & Period Selector */}
+      <View style={styles.modeToggleRow}>
+        <Pressable
+          style={[styles.modeTogglePill, isWholeMatchMode && styles.modeTogglePillActive]}
+          onPress={async () => {
+            if (!isWholeMatchMode) {
+              await resetPeriodTimer();
+              await setWholeMatchMode(true);
+            }
+          }}
+        >
+          <Text
+            style={[
+              styles.modeTogglePillText,
+              isWholeMatchMode && styles.modeTogglePillTextActive,
+            ]}
           >
-            <Text
-              style={[
-                styles.periodPillText,
-                activePeriod === p && styles.periodPillTextActive,
-              ]}
-            >
-              {periodCount === 2 ? (p === 1 ? '1st Half' : '2nd Half') : `Period ${p}`}
-            </Text>
-          </Pressable>
-        ))}
+            ⏱️ Whole Match (No Periods)
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.modeTogglePill, !isWholeMatchMode && styles.modeTogglePillActive]}
+          onPress={async () => {
+            if (isWholeMatchMode) {
+              await resetPeriodTimer();
+              await setWholeMatchMode(false);
+            }
+          }}
+        >
+          <Text
+            style={[
+              styles.modeTogglePillText,
+              !isWholeMatchMode && styles.modeTogglePillTextActive,
+            ]}
+          >
+            2 Halves
+          </Text>
+        </Pressable>
       </View>
+
+      {isWholeMatchMode ? (
+        <View style={styles.wholeMatchBadgeBanner}>
+          <Text style={styles.wholeMatchBadgeText}>
+            ⏱️ WHOLE MATCH CONTINUOUS PLAN • TARGET {Math.floor(periodDurationSeconds / 60)}:00
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.periodRow}>
+          {Array.from({ length: periodCount }, (_, i) => i + 1).map((p) => (
+            <Pressable
+              key={p}
+              style={[styles.periodPill, activePeriod === p && styles.periodPillActive]}
+              onPress={async () => {
+                if (activePeriod !== p) {
+                  await resetPeriodTimer();
+                  setActivePeriod(p);
+                }
+              }}
+            >
+              <Text
+                style={[
+                  styles.periodPillText,
+                  activePeriod === p && styles.periodPillTextActive,
+                ]}
+              >
+                {periodCount === 2 ? (p === 1 ? '1st Half' : '2nd Half') : `Period ${p}`}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
       {/* Hero Card: Pocket-Safe Period Clock & OS Background Alarms */}
       <View style={[styles.timerCard, sunlightMode && styles.cardSunlight]}>
         <Text style={styles.periodLabel}>
-          🔴 LIVE TOUCHLINE CLOCK • PERIOD {activePeriod} (TARGET{' '}
-          {Math.floor(periodDurationSeconds / 60)}:00)
+          {isWholeMatchMode
+            ? `⏱️ WHOLE MATCH CONTINUOUS PLAN • TARGET ${Math.floor(
+                periodDurationSeconds / 60
+              )}:00`
+            : `🔴 LIVE TOUCHLINE CLOCK • PERIOD ${activePeriod} (TARGET ${Math.floor(
+                periodDurationSeconds / 60
+              )}:00)`}
         </Text>
         <Text style={styles.stopwatchDigits}>{formatStopwatch(elapsedSeconds)}</Text>
 
@@ -309,14 +372,40 @@ export default function TouchlineLiveMatchConsoleScreen() {
         <View style={styles.subsSectionHeader}>
           <View>
             <Text style={styles.sectionTitle}>
-              ⚡ Rolling Substitutions (Period {activePeriod})
+              {isWholeMatchMode
+                ? '⚡ Whole Match Continuous Sub Plan'
+                : showWholeMatchSubList
+                ? '⚡ Whole Match Sub List (All Periods)'
+                : `⚡ Rolling Substitutions (Period ${activePeriod})`}
             </Text>
             <Text style={styles.sectionSubtitle}>
               {plannedSubsForPeriod.filter((s) => s.executed).length}/
-              {plannedSubsForPeriod.length} executed this period
+              {plannedSubsForPeriod.length} executed
+              {isWholeMatchMode ? ' across whole match' : ' in view'}
             </Text>
           </View>
           <View style={styles.subActionBtnsRow}>
+            {!isWholeMatchMode && (
+              <Pressable
+                style={[
+                  styles.injurySubBtn,
+                  showWholeMatchSubList && {
+                    backgroundColor: '#064e3b',
+                    borderColor: '#10b981',
+                  },
+                ]}
+                onPress={() => setShowWholeMatchSubList((prev) => !prev)}
+              >
+                <Text
+                  style={[
+                    styles.injurySubBtnText,
+                    { color: showWholeMatchSubList ? '#a7f3d0' : '#38bdf8' },
+                  ]}
+                >
+                  {showWholeMatchSubList ? '📋 Period Subs' : '⏱️ Whole Match Sub List'}
+                </Text>
+              </Pressable>
+            )}
             <Pressable
               style={styles.addLiveSubBtn}
               onPress={() => {
@@ -342,7 +431,14 @@ export default function TouchlineLiveMatchConsoleScreen() {
         {plannedSubsForPeriod.map((sub) => {
           const offPlayer = playerMap.get(sub.offPlayerId);
           const onPlayer = playerMap.get(sub.onPlayerId);
-          const isDue = elapsedSeconds >= sub.targetMinute * 60 && !sub.executed;
+          const displayMinute =
+            isWholeMatchMode || showWholeMatchSubList
+              ? sub.matchMinute || sub.targetMinute
+              : sub.targetMinute;
+          const isDue =
+            (sub.period === activePeriod || isWholeMatchMode) &&
+            elapsedSeconds >= sub.targetMinute * 60 &&
+            !sub.executed;
 
           return (
             <View
@@ -356,7 +452,7 @@ export default function TouchlineLiveMatchConsoleScreen() {
               <View style={styles.subInfo}>
                 <View style={[styles.subMinuteBadgeBox, isDue && styles.subMinuteBadgeBoxDue]}>
                   <Text style={[styles.subMinuteBadge, isDue && styles.subMinuteBadgeDue]}>
-                    {sub.targetMinute}&apos;
+                    {displayMinute}&apos;
                   </Text>
                 </View>
                 <View style={{ flex: 1 }}>
@@ -366,6 +462,7 @@ export default function TouchlineLiveMatchConsoleScreen() {
                   <Text style={styles.subOffText}>
                     🔴 OFF: #{offPlayer?.squadNumber ?? '-'} {offPlayer?.name || sub.offPlayerId} (
                     {sub.position})
+                    {!isWholeMatchMode && showWholeMatchSubList ? ` • P${sub.period}` : ''}
                   </Text>
                 </View>
               </View>
@@ -1024,6 +1121,50 @@ const styles = StyleSheet.create({
     color: '#38bdf8',
     fontSize: 11,
     fontWeight: '800',
+  },
+  modeToggleRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  modeTogglePill: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#1e293b',
+  },
+  modeTogglePillActive: {
+    backgroundColor: '#0284c7',
+    borderColor: '#38bdf8',
+  },
+  modeTogglePillText: {
+    color: '#94a3b8',
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  modeTogglePillTextActive: {
+    color: '#f8fafc',
+    fontWeight: '900',
+  },
+  wholeMatchBadgeBanner: {
+    backgroundColor: '#064e3b',
+    borderColor: '#10b981',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  wholeMatchBadgeText: {
+    color: '#a7f3d0',
+    fontWeight: '900',
+    fontSize: 12,
+    letterSpacing: 0.5,
   },
   periodRow: {
     flexDirection: 'row',

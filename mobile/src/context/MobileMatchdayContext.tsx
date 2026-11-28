@@ -127,15 +127,15 @@ const FALLBACK_FIXTURE: Fixture = {
         period: 2,
         onPitch: [
           { position: 'GK', playerId: 'p1' },
-          { position: 'DEF_L', playerId: 'p9' },
-          { position: 'DEF_R', playerId: 'p2' },
+          { position: 'DEF_L', playerId: 'p2' },
+          { position: 'DEF_R', playerId: 'p9' },
           { position: 'MID_L', playerId: 'p8' },
-          { position: 'MID_C', playerId: 'p4' },
-          { position: 'MID_R', playerId: 'p5' },
-          { position: 'ATT', playerId: 'p6' },
+          { position: 'MID_C', playerId: 'p5' },
+          { position: 'MID_R', playerId: 'p6' },
+          { position: 'ATT', playerId: 'p7' },
         ],
-        bench: ['p3', 'p7'],
-        subs: ['p3', 'p7'],
+        bench: ['p4', 'p3'],
+        subs: ['p4', 'p3'],
       },
     ],
     plannedInGameSubs: [
@@ -161,6 +161,30 @@ const FALLBACK_FIXTURE: Fixture = {
         playerOutId: 'p3',
         playerInId: 'p9',
         position: 'DEF_R',
+        executed: false,
+      },
+      {
+        id: 'sub-3',
+        period: 2,
+        targetMinute: 10,
+        matchMinute: 35,
+        offPlayerId: 'p2',
+        onPlayerId: 'p4',
+        playerOutId: 'p2',
+        playerInId: 'p4',
+        position: 'DEF_L',
+        executed: false,
+      },
+      {
+        id: 'sub-4',
+        period: 2,
+        targetMinute: 10,
+        matchMinute: 35,
+        offPlayerId: 'p5',
+        onPlayerId: 'p3',
+        playerOutId: 'p5',
+        playerInId: 'p3',
+        position: 'MID_C',
         executed: false,
       },
     ],
@@ -242,6 +266,7 @@ interface MobileMatchdayContextType {
   // Pitch, Formations & Substitutions Engine
   activePeriod: number;
   setActivePeriod: (period: number) => void;
+  setWholeMatchMode: (enabled: boolean) => Promise<void>;
   availableFormations: Formation[];
   activeFormation: Formation;
   changeFormation: (formationName: string) => Promise<void>;
@@ -1536,14 +1561,25 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
         }
       }
 
-      // Local fallback suggested sub generator
+      // Local fallback suggested sub generator (with continuous lineup continuity across periods)
       const plans: SuggestedSubPlan[] = [];
-      for (const lp of activeFixture.matchSquad?.lineupsByPeriod || []) {
-        if (lp.bench.length === 0) continue;
-        const outfield = lp.onPitch.filter((op) => op.position !== 'GK');
-        let benchQueue = [...lp.bench];
-        let pitchOutfield = [...outfield];
+      const lineups = activeFixture.matchSquad?.lineupsByPeriod || [];
+      const firstLineup = lineups[0];
+      if (!firstLineup) return plans;
+
+      let currentOnPitch = firstLineup.onPitch.map((op) => ({ ...op }));
+      let benchQueue = [...firstLineup.bench];
+      const periodCount =
+        activeFixture.matchPeriodCount ||
+        activeTeam.settings.matchPeriodCount ||
+        lineups.length ||
+        2;
+
+      for (let pIdx = 0; pIdx < periodCount; pIdx++) {
+        const periodNum = pIdx + 1;
+        if (benchQueue.length === 0) continue;
         for (let min = intervalMinutes; min < periodDur; min += intervalMinutes) {
+          const pitchOutfield = currentOnPitch.filter((op) => op.position !== 'GK');
           const count =
             subsPerWindow === 'all_bench'
               ? benchQueue.length
@@ -1551,9 +1587,10 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
               ? Math.min(2, benchQueue.length)
               : Math.min(Number(subsPerWindow) || 1, benchQueue.length);
           const swaps = [];
+          const nextBench = [...benchQueue];
           for (let i = 0; i < count; i++) {
-            const onId = benchQueue[i];
-            const offSlot = pitchOutfield[pitchOutfield.length - 1 - i];
+            const onId = nextBench.shift();
+            const offSlot = pitchOutfield[i];
             if (!onId || !offSlot) continue;
             swaps.push({
               offPlayerId: offSlot.playerId,
@@ -1563,11 +1600,16 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
               position: offSlot.position,
               reason: 'Fair rolling rotation',
             });
+            currentOnPitch = currentOnPitch.map((op) =>
+              op.playerId === offSlot.playerId ? { ...op, playerId: onId } : op
+            );
+            nextBench.push(offSlot.playerId);
           }
+          benchQueue = nextBench;
           if (swaps.length > 0) {
             plans.push({
-              period: lp.period,
-              minuteMark: (lp.period - 1) * periodDur + min,
+              period: periodNum,
+              minuteMark: (periodNum - 1) * periodDur + min,
               periodMinute: min,
               swaps,
             });
@@ -1593,13 +1635,60 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
             matchMinute: plan.minuteMark,
             offPlayerId: s.offPlayerId,
             onPlayerId: s.onPlayerId,
+            playerOutId: s.offPlayerId,
+            playerInId: s.onPlayerId,
             position: s.position,
             executed: false,
           });
         }
       }
+
+      // Simulate planned swaps chronologically across periods so each period starts with
+      // the exact lineup that finished the previous period (preventing 2nd half resets).
+      const existingLineups = activeFixture.matchSquad.lineupsByPeriod || [];
+      let updatedLineups = existingLineups;
+      if (existingLineups.length > 0) {
+        const sortedLineups = [...existingLineups].sort((a, b) => a.period - b.period);
+        let runningOnPitch = sortedLineups[0].onPitch.map((op) => ({ ...op }));
+        let runningBench = [...sortedLineups[0].bench];
+
+        updatedLineups = sortedLineups.map((lp, idx) => {
+          const periodStartOnPitch =
+            idx === 0
+              ? lp.onPitch.map((op) => ({ ...op }))
+              : runningOnPitch.map((op) => ({ ...op }));
+          const periodStartBench = idx === 0 ? [...lp.bench] : [...runningBench];
+
+          runningOnPitch = periodStartOnPitch.map((op) => ({ ...op }));
+          runningBench = [...periodStartBench];
+
+          const periodPlans = plans
+            .filter((p) => p.period === lp.period)
+            .sort((a, b) => a.periodMinute - b.periodMinute);
+
+          for (const plan of periodPlans) {
+            for (const sw of plan.swaps) {
+              runningOnPitch = runningOnPitch.map((op) =>
+                op.playerId === sw.offPlayerId ? { ...op, playerId: sw.onPlayerId } : op
+              );
+              runningBench = runningBench.map((bid) =>
+                bid === sw.onPlayerId ? sw.offPlayerId : bid
+              );
+            }
+          }
+
+          return {
+            ...lp,
+            onPitch: periodStartOnPitch,
+            bench: periodStartBench,
+            subs: periodStartBench,
+          };
+        });
+      }
+
       await updateMatchSquad({
         ...activeFixture.matchSquad,
+        lineupsByPeriod: updatedLineups,
         plannedInGameSubs,
       });
       flashSync(`Synced ${plannedInGameSubs.length} scheduled subs to Live Match`);
@@ -1713,14 +1802,46 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
     async (sub: PlannedInGameSub) => {
       await triggerTouchlineHaptic('swap');
       if (!activeFixture.matchSquad) return;
-      const updatedLineups = activeFixture.matchSquad.lineupsByPeriod.map((lp) => {
-        if (lp.period !== sub.period) return lp;
+
+      const preserveAcrossBreaks =
+        activeTeam.settings.preserveLineupAcrossBreaks !== false ||
+        (activeFixture.matchSquad.plannedInGameSubs || []).length > 0;
+
+      let liveTargetOnPitch: { position: string; playerId: string }[] | null = null;
+      let liveTargetBench: string[] | null = null;
+
+      const sortedLineups = [...activeFixture.matchSquad.lineupsByPeriod].sort(
+        (a, b) => a.period - b.period
+      );
+
+      const updatedLineups = sortedLineups.map((lp) => {
+        if (lp.period < sub.period) return lp;
+        if (lp.period === sub.period) {
+          const onPitch = lp.onPitch.map((op) =>
+            op.playerId === sub.offPlayerId ? { ...op, playerId: sub.onPlayerId } : op
+          );
+          const bench = lp.bench.map((bid) => (bid === sub.onPlayerId ? sub.offPlayerId : bid));
+          liveTargetOnPitch = onPitch;
+          liveTargetBench = bench;
+          return { ...lp, onPitch, bench, subs: bench };
+        }
+        // Carry forward live pitch & bench state to subsequent periods so switching to 2nd Half
+        // never resets or scrambles the players on the pitch.
+        if (preserveAcrossBreaks && liveTargetOnPitch && liveTargetBench) {
+          return {
+            ...lp,
+            onPitch: liveTargetOnPitch.map((op) => ({ ...op })),
+            bench: [...liveTargetBench],
+            subs: [...liveTargetBench],
+          };
+        }
         const onPitch = lp.onPitch.map((op) =>
           op.playerId === sub.offPlayerId ? { ...op, playerId: sub.onPlayerId } : op
         );
         const bench = lp.bench.map((bid) => (bid === sub.onPlayerId ? sub.offPlayerId : bid));
-        return { ...lp, onPitch, bench };
+        return { ...lp, onPitch, bench, subs: bench };
       });
+
       const updatedSubs = (activeFixture.matchSquad.plannedInGameSubs || []).map((s) =>
         s.id === sub.id ? { ...s, executed: true } : s
       );
@@ -1735,7 +1856,7 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
         }`
       );
     },
-    [activeFixture.matchSquad, updateMatchSquad, playerMap, flashSync]
+    [activeFixture.matchSquad, activeTeam.settings.preserveLineupAcrossBreaks, updateMatchSquad, playerMap, flashSync]
   );
 
   const executeImmediateCustomSub = useCallback(
@@ -1758,18 +1879,46 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
       const calcMinute = minute ?? Math.max(1, Math.floor(elapsedSeconds / 60));
       const matchMin = (targetPeriod - 1) * periodDur + calcMinute;
 
+      const preserveAcrossBreaks =
+        activeTeam.settings.preserveLineupAcrossBreaks !== false ||
+        (activeFixture.matchSquad.plannedInGameSubs || []).length > 0;
+
       let subPos = 'CM';
-      const updatedLineups = activeFixture.matchSquad.lineupsByPeriod.map((lp) => {
-        if (lp.period !== targetPeriod) return lp;
-        const onPitch = lp.onPitch.map((op) => {
-          if (op.playerId === offPlayerId) {
-            subPos = op.position;
-            return { ...op, playerId: onPlayerId };
-          }
-          return op;
-        });
+      let liveTargetOnPitch: { position: string; playerId: string }[] | null = null;
+      let liveTargetBench: string[] | null = null;
+
+      const sortedLineups = [...activeFixture.matchSquad.lineupsByPeriod].sort(
+        (a, b) => a.period - b.period
+      );
+
+      const updatedLineups = sortedLineups.map((lp) => {
+        if (lp.period < targetPeriod) return lp;
+        if (lp.period === targetPeriod) {
+          const onPitch = lp.onPitch.map((op) => {
+            if (op.playerId === offPlayerId) {
+              subPos = op.position;
+              return { ...op, playerId: onPlayerId };
+            }
+            return op;
+          });
+          const bench = lp.bench.map((bid) => (bid === onPlayerId ? offPlayerId : bid));
+          liveTargetOnPitch = onPitch;
+          liveTargetBench = bench;
+          return { ...lp, onPitch, bench, subs: bench };
+        }
+        if (preserveAcrossBreaks && liveTargetOnPitch && liveTargetBench) {
+          return {
+            ...lp,
+            onPitch: liveTargetOnPitch.map((op) => ({ ...op })),
+            bench: [...liveTargetBench],
+            subs: [...liveTargetBench],
+          };
+        }
+        const onPitch = lp.onPitch.map((op) =>
+          op.playerId === offPlayerId ? { ...op, playerId: onPlayerId } : op
+        );
         const bench = lp.bench.map((bid) => (bid === onPlayerId ? offPlayerId : bid));
-        return { ...lp, onPitch, bench };
+        return { ...lp, onPitch, bench, subs: bench };
       });
 
       const newExecutedSub: PlannedInGameSub = {
@@ -1800,6 +1949,132 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
       );
     },
     [activeFixture, activePeriod, activeTeam, elapsedSeconds, updateMatchSquad, playerMap, flashSync]
+  );
+
+  const setWholeMatchMode = useCallback(
+    async (enabled: boolean) => {
+      await triggerTouchlineHaptic('whistle');
+      const currentPeriods =
+        activeFixture.matchPeriodCount || activeTeam.settings.matchPeriodCount || 2;
+      const currentPeriodDur =
+        activeFixture.periodDurationMinutes || activeTeam.settings.periodDurationMinutes || 25;
+      const totalMatchMinutes = Math.max(10, currentPeriods * currentPeriodDur);
+
+      const nextPeriodCount = enabled ? 1 : 2;
+      const nextPeriodDur = enabled
+        ? totalMatchMinutes
+        : Math.max(5, Math.round(totalMatchMinutes / 2));
+
+      let nextMatchSquad = activeFixture.matchSquad;
+      if (nextMatchSquad) {
+        const baseLineup = nextMatchSquad.lineupsByPeriod[0] || {
+          period: 1,
+          onPitch: [],
+          bench: [],
+          subs: [],
+        };
+
+        const nextLineups = enabled
+          ? [
+              {
+                ...baseLineup,
+                period: 1,
+                onPitch: baseLineup.onPitch.map((op) => ({ ...op })),
+                bench: [...baseLineup.bench],
+                subs: [...baseLineup.bench],
+              },
+            ]
+          : (() => {
+              // Simulate any Period 1 planned subs so Period 2 starts with the exact post-Period-1 lineup
+              let runningOnPitch = baseLineup.onPitch.map((op) => ({ ...op }));
+              let runningBench = [...baseLineup.bench];
+              const allSubs = [...(nextMatchSquad?.plannedInGameSubs || [])].sort(
+                (a, b) => (a.matchMinute || a.targetMinute) - (b.matchMinute || b.targetMinute)
+              );
+              for (const s of allSubs) {
+                const subMatchMin =
+                  s.matchMinute || (s.period - 1) * currentPeriodDur + s.targetMinute;
+                if (subMatchMin <= nextPeriodDur) {
+                  runningOnPitch = runningOnPitch.map((op) =>
+                    op.playerId === s.offPlayerId ? { ...op, playerId: s.onPlayerId } : op
+                  );
+                  runningBench = runningBench.map((bid) =>
+                    bid === s.onPlayerId ? s.offPlayerId : bid
+                  );
+                }
+              }
+              return [
+                {
+                  ...baseLineup,
+                  period: 1,
+                  onPitch: baseLineup.onPitch.map((op) => ({ ...op })),
+                  bench: [...baseLineup.bench],
+                  subs: [...baseLineup.bench],
+                },
+                {
+                  period: 2,
+                  onPitch: runningOnPitch,
+                  bench: runningBench,
+                  subs: runningBench,
+                },
+              ];
+            })();
+
+        const nextSubs = (nextMatchSquad.plannedInGameSubs || []).map((s) => {
+          const matchMin =
+            typeof s.matchMinute === 'number' && s.matchMinute > 0
+              ? s.matchMinute
+              : (s.period - 1) * currentPeriodDur + s.targetMinute;
+          if (enabled) {
+            return {
+              ...s,
+              period: 1,
+              targetMinute: matchMin,
+              matchMinute: matchMin,
+            };
+          } else {
+            const p = matchMin > nextPeriodDur ? 2 : 1;
+            const targetMin = p === 2 ? Math.max(1, matchMin - nextPeriodDur) : matchMin;
+            return {
+              ...s,
+              period: p,
+              targetMinute: targetMin,
+              matchMinute: matchMin,
+            };
+          }
+        });
+
+        nextMatchSquad = {
+          ...nextMatchSquad,
+          lineupsByPeriod: nextLineups,
+          plannedInGameSubs: nextSubs,
+        };
+      }
+
+      setActivePeriod(1);
+
+      const updatedFixture: Fixture = {
+        ...activeFixture,
+        matchPeriodCount: nextPeriodCount,
+        periodDurationMinutes: nextPeriodDur,
+        matchSquad: nextMatchSquad,
+      };
+      await updateFixture(updatedFixture);
+
+      await updateTeamSettings({
+        ...activeTeam.settings,
+        matchPeriodCount: nextPeriodCount,
+        periodDurationMinutes: nextPeriodDur,
+        preserveLineupAcrossBreaks: true,
+      });
+
+      flashSync(
+        enabled
+          ? `Whole Match continuous sub plan enabled (${nextPeriodDur} mins)`
+          : `2 Halves mode enabled (2 × ${nextPeriodDur} mins)`
+      );
+    },
+    [activeFixture, activeTeam, updateFixture, updateTeamSettings, flashSync]
   );
 
   const updateFixtureScore = useCallback(
@@ -2057,6 +2332,7 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
 
         activePeriod,
         setActivePeriod,
+        setWholeMatchMode,
         availableFormations,
         activeFormation,
         changeFormation,
