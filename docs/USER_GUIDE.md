@@ -145,6 +145,12 @@ Every player can have general position preferences:
 - **Midfield (CM, LM, RM)**
 - **Attack (ST, CF)**
 
+#### Position Priority Percentages (Time Splits)
+If a player enjoys playing more than one position—for example, **80% in Defence and 20% in Midfield** or **50% in Attack and 50% in Midfield**—you can set exact time split targets on their player card:
+1. Open **Squad** and add or edit a player, then select two or more preferred positions.
+2. In the **Position Preference & Time Split** panel, tap a quick preset (such as `80 / 20`, `70 / 30`, `60 / 40`, or `50 / 50`) or drag the sliders (`-5%` / `+5%`). Remaining positions automatically rebalance so the total always stays at **100%**, and your highest percentage becomes their `#1 Primary` position.
+3. During auto-rotation, rolling substitution scheduling, and sideline sub suggestions, SubShuffle tracks how many minutes each player has already spent in each role and rotates stints toward their target split—while always keeping **equal overall playing time** as the #1 rule.
+
 #### Fixed Goalkeeper Lock
 Many grassroots teams have a dedicated goalkeeper who does not rotate into outfield positions, or who plays the full match in goal.
 - When editing a player, toggle **Fixed Position**.
@@ -160,7 +166,7 @@ Parents often let coaches know weeks in advance when a player will be on holiday
 ### Bulk CSV Roster Import
 If you have an existing spreadsheet of players from your club registration:
 1. Open the **Squad** tab and click **Import CSV**.
-2. Download our template or upload a CSV file with columns: `Name, SquadNumber, Positions`.
+2. Download our template or upload a CSV file with columns: `Name, SquadNumber, Positions` (and optional `SpecificPositions, SignOnDate, LeaveDate, MatchesPlayed, TotalMinutesPlayed, PositionPercentages` such as `Defence:80;Midfield:20`).
 3. Preview and confirm the roster — all players are created in a single click.
 
 ---

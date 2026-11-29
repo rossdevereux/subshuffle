@@ -9,6 +9,8 @@ import {
   rebalanceRemainingPeriods,
   reconcileMatchSquadPlannedSubs,
   clampLiveMatchStateTimers,
+  normalizePositionPercentages,
+  sortPreferredPositionsByPercentages,
 } from '../services/rotationService.js';
 import { calculateSeasonDashboardSummary } from '../services/dashboardService.js';
 import { getChangelogData } from '../services/changelogService.js';
@@ -17,6 +19,7 @@ import { optionalAuth, requireAuth, isSuperAdminUser, AuthenticatedRequest } fro
 import { requireActiveSubscription } from '../middleware/requireActiveSubscription.js';
 import {
   Player,
+  BroadPosition,
   TeamSettings,
   Fixture,
   MatchSquad,
@@ -372,6 +375,23 @@ router.post('/teams/:id/formations', async (req: Request, res: Response) => {
 
 // ================= Players Endpoints (Scoped by teamId) =================
 
+const resolvePlayerPositionsAndPercentages = (
+  preferredPositions?: BroadPosition[],
+  positionPercentages?: Partial<Record<BroadPosition, number>>
+): {
+  preferredPositions: BroadPosition[];
+  positionPercentages?: Partial<Record<BroadPosition, number>>;
+} => {
+  const basePreferred: BroadPosition[] =
+    preferredPositions && preferredPositions.length > 0 ? preferredPositions : ['Midfield'];
+  if (!positionPercentages || Object.keys(positionPercentages).length === 0) {
+    return { preferredPositions: basePreferred };
+  }
+  const normalized = normalizePositionPercentages(basePreferred, positionPercentages);
+  const sorted = sortPreferredPositionsByPercentages(basePreferred, normalized);
+  return { preferredPositions: sorted, positionPercentages: normalized };
+};
+
 // GET /api/players?teamId=...
 router.get('/players', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -419,12 +439,20 @@ router.post('/players', requireActiveSubscription, async (req: AuthenticatedRequ
       }
     }
 
+    const resolvedPositions = resolvePlayerPositionsAndPercentages(
+      body.preferredPositions,
+      body.positionPercentages
+    );
+
     const newPlayer: Player = {
       id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       teamId: body.teamId.trim(),
       name: body.name.trim(),
       squadNumber: body.squadNumber,
-      preferredPositions: body.preferredPositions || ['Midfield'],
+      preferredPositions: resolvedPositions.preferredPositions,
+      ...(resolvedPositions.positionPercentages
+        ? { positionPercentages: resolvedPositions.positionPercentages }
+        : {}),
       specificPositions: body.specificPositions || [],
       isFixedPosition: body.isFixedPosition,
       fixedPosition: body.fixedPosition,
@@ -464,23 +492,34 @@ router.post('/players/bulk', requireActiveSubscription, async (req: Authenticate
       }
     }
 
-    const createdPlayers: Player[] = rawPlayers.map((body) => ({
-      id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      teamId: (body.teamId || resolvedTeamId).trim(),
-      name: (body.name || 'Unnamed Player').trim(),
-      squadNumber: body.squadNumber,
-      preferredPositions: body.preferredPositions && body.preferredPositions.length > 0 ? body.preferredPositions : ['Midfield'],
-      specificPositions: body.specificPositions || [],
-      isFixedPosition: body.isFixedPosition,
-      fixedPosition: body.fixedPosition,
-      unavailableDates: body.unavailableDates || [],
-      signOnDate: body.signOnDate,
-      leaveDate: body.leaveDate,
-      matchesPlayed: body.matchesPlayed || 0,
-      totalMinutesPlayed: body.totalMinutesPlayed || 0,
-      captainCount: body.captainCount || 0,
-      playerOfTheMatchCount: body.playerOfTheMatchCount || 0,
-    }));
+    const createdPlayers: Player[] = rawPlayers.map((body) => {
+      const resolvedPositions = resolvePlayerPositionsAndPercentages(
+        body.preferredPositions && body.preferredPositions.length > 0
+          ? body.preferredPositions
+          : ['Midfield'],
+        body.positionPercentages
+      );
+      return {
+        id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        teamId: (body.teamId || resolvedTeamId).trim(),
+        name: (body.name || 'Unnamed Player').trim(),
+        squadNumber: body.squadNumber,
+        preferredPositions: resolvedPositions.preferredPositions,
+        ...(resolvedPositions.positionPercentages
+          ? { positionPercentages: resolvedPositions.positionPercentages }
+          : {}),
+        specificPositions: body.specificPositions || [],
+        isFixedPosition: body.isFixedPosition,
+        fixedPosition: body.fixedPosition,
+        unavailableDates: body.unavailableDates || [],
+        signOnDate: body.signOnDate,
+        leaveDate: body.leaveDate,
+        matchesPlayed: body.matchesPlayed || 0,
+        totalMinutesPlayed: body.totalMinutesPlayed || 0,
+        captainCount: body.captainCount || 0,
+        playerOfTheMatchCount: body.playerOfTheMatchCount || 0,
+      };
+    });
 
     const saved = await storage.bulkSavePlayers(createdPlayers);
     res.status(201).json(saved);
@@ -529,11 +568,30 @@ router.put('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
       }
     }
 
+    const body = req.body as Partial<Player>;
+    const hasIncomingPercentages = Object.prototype.hasOwnProperty.call(body, 'positionPercentages');
+    const shouldResolvePercentages =
+      hasIncomingPercentages ||
+      (Boolean(existing.positionPercentages) && Array.isArray(body.preferredPositions));
+
     const updated: Player = {
       ...existing,
-      ...req.body,
+      ...body,
       id,
     };
+
+    if (shouldResolvePercentages) {
+      const resolvedPositions = resolvePlayerPositionsAndPercentages(
+        updated.preferredPositions,
+        hasIncomingPercentages ? body.positionPercentages : existing.positionPercentages
+      );
+      updated.preferredPositions = resolvedPositions.preferredPositions;
+      if (resolvedPositions.positionPercentages) {
+        updated.positionPercentages = resolvedPositions.positionPercentages;
+      } else {
+        delete updated.positionPercentages;
+      }
+    }
 
     const saved = await storage.savePlayer(updated);
     res.json(saved);

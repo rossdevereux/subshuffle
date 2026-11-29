@@ -1,8 +1,40 @@
 import React, { useState, useEffect } from 'react';
 import { Player, BroadPosition, SPECIFIC_POSITIONS_MAP } from '../../types';
 import { Sparkles, X, Star, ArrowUp, ArrowDown, Check, Lock } from 'lucide-react';
+import {
+  normalizePositionPercentages,
+  rebalancePositionPercentages,
+  sortPositionsByPercentage,
+  addPositionWithPercentages,
+  removePositionWithPercentages,
+} from '../../utils/playerUtils';
 
 const ALL_POSITIONS: BroadPosition[] = ['Goalkeeper', 'Defence', 'Midfield', 'Attack'];
+
+const POSITION_BAR_COLORS: Record<BroadPosition, string> = {
+  Goalkeeper: 'bg-amber-400',
+  Defence: 'bg-sky-400',
+  Midfield: 'bg-indigo-400',
+  Attack: 'bg-rose-400',
+};
+
+const QUICK_SPLIT_PRESETS: Record<number, { label: string; values: number[] }[]> = {
+  2: [
+    { label: '80 / 20', values: [80, 20] },
+    { label: '70 / 30', values: [70, 30] },
+    { label: '60 / 40', values: [60, 40] },
+    { label: '50 / 50', values: [50, 50] },
+  ],
+  3: [
+    { label: '60 / 25 / 15', values: [60, 25, 15] },
+    { label: '50 / 30 / 20', values: [50, 30, 20] },
+    { label: 'Even', values: [34, 33, 33] },
+  ],
+  4: [
+    { label: '50 / 25 / 15 / 10', values: [50, 25, 15, 10] },
+    { label: 'Even', values: [25, 25, 25, 25] },
+  ],
+};
 
 interface PlayerFormModalProps {
   isOpen: boolean;
@@ -12,6 +44,7 @@ interface PlayerFormModalProps {
     name: string;
     squadNumber?: number;
     preferredPositions: BroadPosition[];
+    positionPercentages?: Partial<Record<BroadPosition, number>>;
     specificPositions?: string[];
     isFixedPosition?: boolean;
     fixedPosition?: string;
@@ -31,6 +64,9 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
   const [name, setName] = useState<string>('');
   const [squadNumber, setSquadNumber] = useState<string>('');
   const [preferredPositions, setPreferredPositions] = useState<BroadPosition[]>(['Midfield']);
+  const [positionPercentages, setPositionPercentages] = useState<Partial<Record<BroadPosition, number>>>({
+    Midfield: 100,
+  });
   const [specificPositions, setSpecificPositions] = useState<string[]>([]);
   const [isFixedPosition, setIsFixedPosition] = useState<boolean>(false);
   const [fixedPosition, setFixedPosition] = useState<string>('GK');
@@ -39,9 +75,12 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
 
   useEffect(() => {
     if (initialPlayer) {
+      const initPos =
+        initialPlayer.preferredPositions.length > 0 ? initialPlayer.preferredPositions : (['Midfield'] as BroadPosition[]);
       setName(initialPlayer.name);
       setSquadNumber(initialPlayer.squadNumber ? String(initialPlayer.squadNumber) : '');
-      setPreferredPositions(initialPlayer.preferredPositions.length > 0 ? initialPlayer.preferredPositions : ['Midfield']);
+      setPreferredPositions(initPos);
+      setPositionPercentages(normalizePositionPercentages(initPos, initialPlayer.positionPercentages));
       setSpecificPositions(initialPlayer.specificPositions || []);
       setIsFixedPosition(Boolean(initialPlayer.isFixedPosition));
       setFixedPosition(initialPlayer.fixedPosition || (initialPlayer.preferredPositions.includes('Goalkeeper') ? 'GK' : 'GK'));
@@ -51,6 +90,7 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
       setName('');
       setSquadNumber('');
       setPreferredPositions(['Midfield']);
+      setPositionPercentages({ Midfield: 100 });
       setSpecificPositions([]);
       setIsFixedPosition(false);
       setFixedPosition('GK');
@@ -65,11 +105,14 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
+    const normalizedPercentages = normalizePositionPercentages(preferredPositions, positionPercentages);
+    const sortedPositions = sortPositionsByPercentage(preferredPositions, normalizedPercentages);
     const num = squadNumber.trim() ? parseInt(squadNumber, 10) : undefined;
     await onSave({
       name: name.trim(),
       squadNumber: num,
-      preferredPositions,
+      preferredPositions: sortedPositions,
+      positionPercentages: normalizedPercentages,
       specificPositions,
       isFixedPosition,
       fixedPosition: isFixedPosition ? fixedPosition : undefined,
@@ -81,11 +124,28 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
   const togglePosition = (pos: BroadPosition) => {
     if (preferredPositions.includes(pos)) {
       if (preferredPositions.length > 1) {
-        setPreferredPositions(preferredPositions.filter((p) => p !== pos));
+        const next = removePositionWithPercentages(preferredPositions, positionPercentages, pos);
+        setPreferredPositions(next.positions);
+        setPositionPercentages(next.percentages);
       }
     } else {
-      setPreferredPositions([...preferredPositions, pos]);
+      const next = addPositionWithPercentages(preferredPositions, positionPercentages, pos);
+      setPreferredPositions(next.positions);
+      setPositionPercentages(next.percentages);
     }
+  };
+
+  const reassignOrderedPercentages = (newPositions: BroadPosition[]) => {
+    const normalized = normalizePositionPercentages(preferredPositions, positionPercentages);
+    const sortedValues = preferredPositions
+      .map((p) => normalized[p] ?? 0)
+      .sort((a, b) => b - a);
+    const updated: Partial<Record<BroadPosition, number>> = {};
+    newPositions.forEach((p, idx) => {
+      updated[p] = sortedValues[idx] ?? 0;
+    });
+    setPreferredPositions(newPositions);
+    setPositionPercentages(normalizePositionPercentages(newPositions, updated));
   };
 
   const movePositionPriority = (index: number, direction: 'up' | 'down') => {
@@ -94,15 +154,41 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
     const newPositions = [...preferredPositions];
     const [moved] = newPositions.splice(index, 1);
     newPositions.splice(targetIndex, 0, moved);
-    setPreferredPositions(newPositions);
+    reassignOrderedPercentages(newPositions);
   };
 
   const setPrimaryPosition = (pos: BroadPosition) => {
-    if (!preferredPositions.includes(pos)) {
-      setPreferredPositions([pos, ...preferredPositions]);
-    } else {
-      setPreferredPositions([pos, ...preferredPositions.filter((p) => p !== pos)]);
-    }
+    const newPositions = !preferredPositions.includes(pos)
+      ? [pos, ...preferredPositions]
+      : [pos, ...preferredPositions.filter((p) => p !== pos)];
+    reassignOrderedPercentages(newPositions);
+  };
+
+  const handlePercentageSliderChange = (pos: BroadPosition, nextValue: number) => {
+    const updated = rebalancePositionPercentages(preferredPositions, positionPercentages, pos, nextValue);
+    setPositionPercentages(updated);
+  };
+
+  const commitPercentageOrder = (nextPercentages?: Partial<Record<BroadPosition, number>>) => {
+    const normalized = normalizePositionPercentages(preferredPositions, nextPercentages ?? positionPercentages);
+    const sorted = sortPositionsByPercentage(preferredPositions, normalized);
+    setPositionPercentages(normalized);
+    setPreferredPositions(sorted);
+  };
+
+  const handleStepPercentage = (pos: BroadPosition, delta: number) => {
+    const currentVal = positionPercentages[pos] ?? 0;
+    const nextVal = Math.max(0, Math.min(100, currentVal + delta));
+    const updated = rebalancePositionPercentages(preferredPositions, positionPercentages, pos, nextVal);
+    commitPercentageOrder(updated);
+  };
+
+  const applyPresetSplit = (values: number[]) => {
+    const next: Partial<Record<BroadPosition, number>> = {};
+    preferredPositions.forEach((pos, idx) => {
+      next[pos] = values[idx] ?? 0;
+    });
+    commitPercentageOrder(next);
   };
 
   const toggleSpecificPosition = (specPos: string, broadCategory: BroadPosition) => {
@@ -111,7 +197,9 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
     } else {
       setSpecificPositions([...specificPositions, specPos]);
       if (!preferredPositions.includes(broadCategory)) {
-        setPreferredPositions([...preferredPositions, broadCategory]);
+        const next = addPositionWithPercentages(preferredPositions, positionPercentages, broadCategory);
+        setPreferredPositions(next.positions);
+        setPositionPercentages(next.percentages);
       }
     }
   };
@@ -233,6 +321,11 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
                   </span>
                 ) : null}
                 <span>{pos}</span>
+                {isSelected && preferredPositions.length === 1 && (
+                  <span className="text-[10px] font-mono font-bold text-sky-300">
+                    100%
+                  </span>
+                )}
                 {isPrimary && (
                   <span className="text-[9px] uppercase tracking-wider font-bold text-sky-400">
                     Primary
@@ -243,78 +336,177 @@ export const PlayerFormModal: React.FC<PlayerFormModalProps> = ({
           })}
         </div>
 
-        {/* Preference Order Ranking Panel */}
-        {preferredPositions.length > 1 && (
-          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-2 animate-fade-in">
-            <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block">
-              Position Preference Ranking (Sub & Formation Priority)
-            </span>
-            <div className="space-y-1.5">
-              {preferredPositions.map((pos, idx) => {
-                const isFirst = idx === 0;
-                const isLast = idx === preferredPositions.length - 1;
-                return (
-                  <div
-                    key={pos}
-                    className="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] ${
-                          isFirst
-                            ? 'bg-sky-500 text-slate-950'
-                            : 'bg-slate-800 text-slate-300'
+        {/* Preference Order & Percentage Split Panel */}
+        {preferredPositions.length > 1 && (() => {
+          const normalizedDisplay = normalizePositionPercentages(preferredPositions, positionPercentages);
+          const totalPct = preferredPositions.reduce((acc, p) => acc + (normalizedDisplay[p] ?? 0), 0);
+          const presets = QUICK_SPLIT_PRESETS[preferredPositions.length] || [];
+
+          return (
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-2.5 animate-fade-in">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                  Position Preference &amp; Time Split
+                </span>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  Total: {totalPct}%
+                </span>
+              </div>
+
+              {/* Quick Split Presets */}
+              {presets.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] text-slate-500 font-semibold mr-1">Quick Split:</span>
+                  {presets.map((preset) => {
+                    const isActive = preferredPositions.every(
+                      (p, idx) => (normalizedDisplay[p] ?? 0) === (preset.values[idx] ?? -1)
+                    );
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => applyPresetSplit(preset.values)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer ${
+                          isActive
+                            ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
+                            : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-slate-700 hover:text-slate-200'
                         }`}
                       >
-                        {idx + 1}
-                      </span>
-                      <span className="font-semibold text-white">{pos}</span>
-                      <span className="text-[10px] text-slate-500">
-                        {isFirst
-                          ? '(1st Choice / Primary)'
-                          : idx === 1
-                          ? '(2nd Choice / Secondary)'
-                          : `(${idx + 1}rd Choice)`}
-                      </span>
-                    </div>
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-                    <div className="flex items-center gap-1">
-                      {!isFirst && (
+              {/* Stacked Visual Split Bar */}
+              <div
+                className="h-2 rounded-full overflow-hidden flex bg-slate-800"
+                aria-label="Position percentage split bar"
+              >
+                {preferredPositions.map((pos) => {
+                  const pct = normalizedDisplay[pos] ?? 0;
+                  if (pct <= 0) return null;
+                  return (
+                    <div
+                      key={pos}
+                      style={{ width: `${pct}%` }}
+                      className={`${POSITION_BAR_COLORS[pos]} transition-all duration-150`}
+                      title={`${pos}: ${pct}%`}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2">
+                {preferredPositions.map((pos, idx) => {
+                  const isFirst = idx === 0;
+                  const isLast = idx === preferredPositions.length - 1;
+                  const pct = normalizedDisplay[pos] ?? 0;
+                  return (
+                    <div
+                      key={pos}
+                      className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] ${
+                              isFirst
+                                ? 'bg-sky-500 text-slate-950'
+                                : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
+                          <span className="font-semibold text-white">{pos}</span>
+                          <span className="text-[10px] text-slate-500">
+                            {isFirst
+                              ? '(1st Choice / Primary)'
+                              : idx === 1
+                              ? '(2nd Choice / Secondary)'
+                              : `(${idx + 1}rd Choice)`}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          {!isFirst && (
+                            <button
+                              type="button"
+                              onClick={() => setPrimaryPosition(pos)}
+                              className="text-[10px] px-2 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 font-semibold transition cursor-pointer flex items-center gap-1"
+                              title="Set as 1st preference"
+                            >
+                              <Star className="w-2.5 h-2.5" />
+                              <span>Make Primary</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isFirst}
+                            onClick={() => movePositionPriority(idx, 'up')}
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed text-slate-300 transition cursor-pointer"
+                            title="Move up priority"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLast}
+                            onClick={() => movePositionPriority(idx, 'down')}
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed text-slate-300 transition cursor-pointer"
+                            title="Move down priority"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Percentage Slider & Stepper */}
+                      <div className="flex items-center gap-2 pt-0.5">
                         <button
                           type="button"
-                          onClick={() => setPrimaryPosition(pos)}
-                          className="text-[10px] px-2 py-0.5 rounded bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 font-semibold transition cursor-pointer flex items-center gap-1"
-                          title="Set as 1st preference"
+                          onClick={() => handleStepPercentage(pos, -5)}
+                          disabled={pct <= 0}
+                          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-[10px] font-mono font-bold text-slate-300 transition cursor-pointer"
+                          aria-label={`Decrease ${pos} percentage by 5%`}
                         >
-                          <Star className="w-2.5 h-2.5" />
-                          <span>Make Primary</span>
+                          -5%
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isFirst}
-                        onClick={() => movePositionPriority(idx, 'up')}
-                        className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed text-slate-300 transition cursor-pointer"
-                        title="Move up priority"
-                      >
-                        <ArrowUp className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isLast}
-                        onClick={() => movePositionPriority(idx, 'down')}
-                        className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 disabled:cursor-not-allowed text-slate-300 transition cursor-pointer"
-                        title="Move down priority"
-                      >
-                        <ArrowDown className="w-3 h-3" />
-                      </button>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={pct}
+                          aria-label={`${pos} pitch time percentage`}
+                          onChange={(e) => handlePercentageSliderChange(pos, Number(e.target.value))}
+                          onPointerUp={() => commitPercentageOrder()}
+                          onTouchEnd={() => commitPercentageOrder()}
+                          onKeyUp={() => commitPercentageOrder()}
+                          onBlur={() => commitPercentageOrder()}
+                          className="flex-1 accent-sky-400 cursor-pointer h-1.5"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleStepPercentage(pos, 5)}
+                          disabled={pct >= 100}
+                          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-[10px] font-mono font-bold text-slate-300 transition cursor-pointer"
+                          aria-label={`Increase ${pos} percentage by 5%`}
+                        >
+                          +5%
+                        </button>
+                        <span className="w-11 text-right font-mono font-bold tabular-nums text-sky-300 text-xs">
+                          {pct}%
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Specific Position Roles Selector */}

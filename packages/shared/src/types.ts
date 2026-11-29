@@ -1,4 +1,5 @@
 export type PositionCategory = 'Goalkeeper' | 'Defence' | 'Midfield' | 'Attack';
+export type BroadPosition = PositionCategory;
 
 export type SpecificPosition =
   | 'Goalkeeper'
@@ -80,6 +81,11 @@ export interface Player {
   name: string;
   squadNumber?: number;
   preferredPositions: PositionCategory[];
+  /**
+   * Optional target percentage split across preferredPositions (0-100, summing to 100).
+   * Example: { Defence: 80, Midfield: 20 }
+   */
+  positionPercentages?: Partial<Record<PositionCategory, number>>;
   specificPositions?: SpecificPosition[];
   isFixedPosition?: boolean;
   fixedPosition?: string;

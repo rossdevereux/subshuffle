@@ -31,20 +31,143 @@ export const positionToBroad = (pos: string): BroadPosition => {
   return 'Attack';
 };
 
+export const DEFAULT_POSITION_SPLITS: Record<number, number[]> = {
+  1: [100],
+  2: [70, 30],
+  3: [60, 25, 15],
+  4: [50, 25, 15, 10],
+};
+
+/**
+ * Returns true if the player has at least one explicit positive percentage configured
+ * for a position in their preferredPositions list.
+ */
+export const hasExplicitPositionPercentages = (player: Player): boolean => {
+  if (!player.positionPercentages) return false;
+  return player.preferredPositions.some((pos) => {
+    const val = player.positionPercentages?.[pos];
+    return typeof val === 'number' && Number.isFinite(val) && val > 0;
+  });
+};
+
+/**
+ * Normalizes a player's positional percentage split across their preferredPositions
+ * so that all selected positions have integer percentages summing strictly to 100.
+ */
+export const normalizePositionPercentages = (
+  preferredPositions: BroadPosition[],
+  raw?: Partial<Record<BroadPosition, number>>
+): Partial<Record<BroadPosition, number>> => {
+  const unique = Array.from(new Set(preferredPositions));
+  if (unique.length === 0) return {};
+  if (unique.length === 1) {
+    return { [unique[0]]: 100 };
+  }
+
+  const rawValues = unique.map((pos) => {
+    const val = raw?.[pos];
+    return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : 0;
+  });
+  const rawSum = rawValues.reduce((acc, v) => acc + v, 0);
+
+  if (!raw || rawSum <= 0) {
+    const defaults = DEFAULT_POSITION_SPLITS[unique.length];
+    const result: Partial<Record<BroadPosition, number>> = {};
+    if (defaults && defaults.length === unique.length) {
+      unique.forEach((pos, idx) => {
+        result[pos] = defaults[idx];
+      });
+    } else {
+      const base = Math.floor(100 / unique.length);
+      let remainder = 100 - base * unique.length;
+      unique.forEach((pos) => {
+        const extra = remainder > 0 ? 1 : 0;
+        if (remainder > 0) remainder -= 1;
+        result[pos] = base + extra;
+      });
+    }
+    return result;
+  }
+
+  const allIntegers = rawValues.every((v) => Number.isInteger(v));
+  if (allIntegers && rawSum === 100) {
+    const result: Partial<Record<BroadPosition, number>> = {};
+    unique.forEach((pos, idx) => {
+      result[pos] = rawValues[idx];
+    });
+    return result;
+  }
+
+  // Largest-remainder integer scaling to sum strictly to 100
+  const scaled = rawValues.map((v) => (v / rawSum) * 100);
+  const floored = scaled.map((v) => Math.floor(v));
+  let remainder = 100 - floored.reduce((acc, v) => acc + v, 0);
+
+  const remainders = scaled
+    .map((v, idx) => ({ idx, frac: v - floored[idx] }))
+    .sort((a, b) => b.frac - a.frac || a.idx - b.idx);
+
+  for (let i = 0; i < remainder; i++) {
+    floored[remainders[i % remainders.length].idx] += 1;
+  }
+
+  const result: Partial<Record<BroadPosition, number>> = {};
+  unique.forEach((pos, idx) => {
+    result[pos] = floored[idx];
+  });
+  return result;
+};
+
+/**
+ * Stably sorts preferredPositions by descending percentage weight.
+ */
+export const sortPreferredPositionsByPercentages = (
+  preferredPositions: BroadPosition[],
+  percentages?: Partial<Record<BroadPosition, number>>
+): BroadPosition[] => {
+  const unique = Array.from(new Set(preferredPositions));
+  if (!percentages || unique.length <= 1) return unique;
+  return unique
+    .map((pos, idx) => ({ pos, idx, pct: percentages[pos] ?? 0 }))
+    .sort((a, b) => b.pct - a.pct || a.idx - b.idx)
+    .map((item) => item.pos);
+};
+
+const readPositionMinutes = (
+  minutesMap: Map<BroadPosition, number> | Partial<Record<BroadPosition, number>> | undefined,
+  broad: BroadPosition
+): { total: number; inBroad: number } => {
+  if (!minutesMap) return { total: 0, inBroad: 0 };
+  if (minutesMap instanceof Map) {
+    let total = 0;
+    minutesMap.forEach((v) => {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) total += v;
+    });
+    const inBroad = minutesMap.get(broad) || 0;
+    return { total, inBroad: Number.isFinite(inBroad) ? inBroad : 0 };
+  }
+  let total = 0;
+  for (const val of Object.values(minutesMap)) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) total += val;
+  }
+  const rawBroad = minutesMap[broad] ?? 0;
+  return { total, inBroad: typeof rawBroad === 'number' && Number.isFinite(rawBroad) ? rawBroad : 0 };
+};
+
 /**
  * Calculates a preference compatibility score for placing a player into a broad category / slot code.
  * Higher score = stronger preference.
- * - 1st preference (preferredPositions[0] === slotCategory): 100
- * - 2nd preference (preferredPositions[1] === slotCategory): 60
- * - 3rd preference (preferredPositions[2] === slotCategory): 30
- * - 4th+ preference: 15
- * - Specific tactical role match bonus (e.g. 'Centre Back' matches 'CB'): +10
+ * When `positionPercentages` or `matchPositionMinutesSoFar` is present, dynamically balances
+ * slot preference so a player's accumulated match minutes converge toward their target positional split.
  * - Incompatible (not in preferredPositions): 0
+ * - Specific tactical role match bonus (e.g. 'Centre Back' matches 'CB'): +10
  */
 export const getPositionPreferenceScore = (
   player: Player,
   slotCategory: BroadPosition | string,
-  slotCode?: string
+  slotCode?: string,
+  matchPositionMinutesSoFar?: Map<BroadPosition, number> | Partial<Record<BroadPosition, number>>,
+  nextStintMinutes: number = 10
 ): number => {
   const broad = typeof slotCategory === 'string' ? positionToBroad(slotCategory) : slotCategory;
   const prefIndex = player.preferredPositions.indexOf(broad as BroadPosition);
@@ -67,12 +190,35 @@ export const getPositionPreferenceScore = (
     return 0;
   }
 
-  // Base score based on preference rank
+  const { total: totalMins, inBroad: minsInBroad } = readPositionMinutes(matchPositionMinutesSoFar, broad);
+  const explicitPct = hasExplicitPositionPercentages(player);
+
   let score = 0;
-  if (prefIndex === 0) score = 100;      // Primary (1st preference)
-  else if (prefIndex === 1) score = 60; // Secondary (2nd preference)
-  else if (prefIndex === 2) score = 30; // 3rd preference
-  else score = 15;                       // 4th+ preference
+  if (!explicitPct && totalMins <= 0) {
+    // Legacy base score based on preference rank (preserves exact rank scoring when no percentages/minutes exist)
+    if (prefIndex === 0) score = 100;      // Primary (1st preference)
+    else if (prefIndex === 1) score = 60; // Secondary (2nd preference)
+    else if (prefIndex === 2) score = 30; // 3rd preference
+    else score = 15;                       // 4th+ preference
+  } else {
+    const effectiveMap = normalizePositionPercentages(player.preferredPositions, player.positionPercentages);
+    const targetPct = effectiveMap[broad] ?? 0;
+
+    if (targetPct <= 0) {
+      score = 5;
+    } else {
+      const stint = nextStintMinutes > 0 ? nextStintMinutes : 10;
+      const projectedTotal = totalMins + stint;
+      const targetShare = targetPct / 100;
+      const neededMins = targetShare * projectedTotal - minsInBroad;
+      const neededRatio = neededMins / stint;
+      const tieBreak =
+        player.preferredPositions.length > 1
+          ? (player.preferredPositions.length - prefIndex) * 0.25
+          : 0;
+      score = Math.max(5, Math.min(180, Math.round((20 + neededRatio * 80 + tieBreak) * 10) / 10));
+    }
+  }
 
   // Specific tactical position role bonus (e.g. "Centre Back" matches "CB", "DEF_C", "CD")
   if (slotCode && player.specificPositions && player.specificPositions.length > 0) {
@@ -668,6 +814,24 @@ export const generateFairRotation = (
 
   let previousBenchIds: string[] = [];
   const lineupsByPeriod: PeriodLineup[] = [];
+  const periodDuration = fixture.periodDurationMinutes || settings.periodDurationMinutes || 25;
+  const playerPositionMinutes = new Map<string, Map<BroadPosition, number>>();
+
+  const recordPeriodAssignments = (
+    assignments: { playerId: string; position: string }[],
+    mins: number
+  ) => {
+    if (mins <= 0) return;
+    assignments.forEach((a) => {
+      const broad = positionToBroad(a.position);
+      let posMap = playerPositionMinutes.get(a.playerId);
+      if (!posMap) {
+        posMap = new Map<BroadPosition, number>();
+        playerPositionMinutes.set(a.playerId, posMap);
+      }
+      posMap.set(broad, (posMap.get(broad) || 0) + mins);
+    });
+  };
 
   const subTimingMode: SubstitutionTimingMode =
     fixture.subTimingMode || settings.subTimingMode || 'at_breaks';
@@ -686,6 +850,7 @@ export const generateFairRotation = (
         periodsPlayedMap.set(op.playerId, (periodsPlayedMap.get(op.playerId) || 0) + 1);
       });
 
+      recordPeriodAssignments(onPitchAssignments, periodDuration);
       lineupsByPeriod.push({
         period,
         onPitch: onPitchAssignments,
@@ -803,7 +968,13 @@ export const generateFairRotation = (
     // Solve Maximum Weight Bipartite Matching for selectedOutfield against unassignedFormationSlots
     const weights: number[][] = selectedOutfield.map((player) =>
       unassignedFormationSlots.map((slot) =>
-        getPositionPreferenceScore(player, slot.category, slot.code)
+        getPositionPreferenceScore(
+          player,
+          slot.category,
+          slot.code,
+          playerPositionMinutes.get(player.id),
+          periodDuration
+        )
       )
     );
 
@@ -839,6 +1010,8 @@ export const generateFairRotation = (
         });
       }
     });
+
+    recordPeriodAssignments(onPitchAssignments, periodDuration);
 
     lineupsByPeriod.push({
       period,
@@ -916,19 +1089,36 @@ export const buildPlannedInGameSubs = (
 
   const subbedOffCounts = new Map<string, number>();
   activeSelectedPlayers.forEach((p) => subbedOffCounts.set(p.id, 0));
+  const playerPositionMinutes = new Map<string, Map<BroadPosition, number>>();
+  const addPitchMinutes = (onPitch: { playerId: string; position: string }[], mins: number) => {
+    if (mins <= 0) return;
+    onPitch.forEach((op) => {
+      const broad = positionToBroad(op.position);
+      let posMap = playerPositionMinutes.get(op.playerId);
+      if (!posMap) {
+        posMap = new Map<BroadPosition, number>();
+        playerPositionMinutes.set(op.playerId, posMap);
+      }
+      posMap.set(broad, (posMap.get(broad) || 0) + mins);
+    });
+  };
+
   const playerMap = new Map<string, Player>(players.map((p) => [p.id, p]));
   const plannedInGameSubs: PlannedInGameSub[] = [];
 
   for (let period = 1; period <= periodCount; period++) {
     const lineup = lineupsByPeriod.find((l) => l.period === period);
-    if (!lineup || lineup.subs.length === 0) continue;
+    if (!lineup) continue;
 
     const simBenchIds = lineup.subs.filter(
       (id) => activeSelectedSet.has(id) && !restedSet.has(id) && !departedPlayerIds.has(id)
     );
-    if (simBenchIds.length === 0) continue;
-
     const simOnPitch = lineup.onPitch.map((op) => ({ ...op }));
+
+    if (simBenchIds.length === 0) {
+      addPitchMinutes(simOnPitch, duration);
+      continue;
+    }
 
     const windowMinutes: number[] = [];
     if (periodCount === 1) {
@@ -943,7 +1133,17 @@ export const buildPlannedInGameSubs = (
       windowMinutes.push(targetInterval);
     }
 
-    for (const winMinute of windowMinutes) {
+    let lastTickMinute = 0;
+
+    for (let winIdx = 0; winIdx < windowMinutes.length; winIdx++) {
+      const winMinute = windowMinutes[winIdx];
+      const elapsed = Math.max(0, winMinute - lastTickMinute);
+      addPitchMinutes(simOnPitch, elapsed);
+      lastTickMinute = winMinute;
+
+      const nextBoundary = winIdx + 1 < windowMinutes.length ? windowMinutes[winIdx + 1] : duration;
+      const nextStintDuration = Math.max(1, nextBoundary - winMinute);
+
       const availableOutfield = simOnPitch.filter(
         (op) =>
           activeSelectedSet.has(op.playerId) &&
@@ -954,18 +1154,33 @@ export const buildPlannedInGameSubs = (
 
       if (availableOutfield.length === 0 || simBenchIds.length === 0) continue;
 
-      // Sort outfield candidates to sub off:
-      // 1. Players subbed off fewest times this match (ensures bench time is rotated fairly)
-      // 2. Goalkeepers are last priority to sub off
-      // 3. Historical minutes tie-breaker
-      availableOutfield.sort((a, b) => {
-        const aCount = subbedOffCounts.get(a.playerId) || 0;
-        const bCount = subbedOffCounts.get(b.playerId) || 0;
-        if (aCount !== bCount) return aCount - bCount;
+      const getPlayerMatchMinutes = (playerId: string): number => {
+        const posMap = playerPositionMinutes.get(playerId);
+        if (!posMap) return 0;
+        let sum = 0;
+        posMap.forEach((v) => {
+          sum += v;
+        });
+        return Math.round(sum * 10) / 10;
+      };
 
+      // Sort outfield candidates to sub off:
+      // 1. Goalkeepers are last priority to sub off
+      // 2. Highest accumulated match minutes so far (ensures starters rotate off before fresh subs)
+      // 3. Players subbed off fewest times this match
+      // 4. Historical minutes tie-breaker
+      availableOutfield.sort((a, b) => {
         const aIsGk = positionToBroad(a.position) === 'Goalkeeper' ? 1 : 0;
         const bIsGk = positionToBroad(b.position) === 'Goalkeeper' ? 1 : 0;
         if (aIsGk !== bIsGk) return aIsGk - bIsGk;
+
+        const aMins = getPlayerMatchMinutes(a.playerId);
+        const bMins = getPlayerMatchMinutes(b.playerId);
+        if (aMins !== bMins) return bMins - aMins;
+
+        const aCount = subbedOffCounts.get(a.playerId) || 0;
+        const bCount = subbedOffCounts.get(b.playerId) || 0;
+        if (aCount !== bCount) return aCount - bCount;
 
         const aPl = playerMap.get(a.playerId);
         const bPl = playerMap.get(b.playerId);
@@ -973,20 +1188,45 @@ export const buildPlannedInGameSubs = (
       });
 
       const subsToRotateCount = Math.min(simBenchIds.length, availableOutfield.length);
-      const chosenOutfield = availableOutfield.slice(0, subsToRotateCount);
+      const cutoffSlot = availableOutfield[subsToRotateCount - 1];
+      const cutoffIsGk = positionToBroad(cutoffSlot.position) === 'Goalkeeper';
+      const cutoffMins = getPlayerMatchMinutes(cutoffSlot.playerId);
+
+      // Include all candidates strictly ahead of or tied at the cutoff minutes tier so bipartite
+      // matching can satisfy positional percentage splits without unfair pitch-time skew
+      const candidateOutfield = availableOutfield.filter((op) => {
+        const isGk = positionToBroad(op.position) === 'Goalkeeper';
+        const mins = getPlayerMatchMinutes(op.playerId);
+        if (!isGk && cutoffIsGk) return true;
+        if (isGk && !cutoffIsGk) return false;
+        return mins >= cutoffMins;
+      });
+
       const chosenSubs = simBenchIds
         .slice(0, subsToRotateCount)
         .map((id) => playerMap.get(id))
         .filter((p): p is Player => Boolean(p));
 
       const weights: number[][] = chosenSubs.map((subPl) =>
-        chosenOutfield.map((outfieldSlot) =>
-          getPositionPreferenceScore(
+        candidateOutfield.map((outfieldSlot) => {
+          const prefScore = getPositionPreferenceScore(
             subPl,
             positionToBroad(outfieldSlot.position),
-            outfieldSlot.position
-          )
-        )
+            outfieldSlot.position,
+            playerPositionMinutes.get(subPl.id),
+            nextStintDuration
+          );
+          const isGk = positionToBroad(outfieldSlot.position) === 'Goalkeeper';
+          const mins = getPlayerMatchMinutes(outfieldSlot.playerId);
+          const isMandatory = (!isGk && cutoffIsGk) || (isGk === cutoffIsGk && mins > cutoffMins);
+          const mandatoryBonus = isMandatory ? 10000 : 0;
+          const subOffTieBreak = Math.max(0, 5 - (subbedOffCounts.get(outfieldSlot.playerId) || 0));
+          const histTieBreak = Math.min(
+            5,
+            (playerMap.get(outfieldSlot.playerId)?.totalMinutesPlayed || 0) / 1000
+          );
+          return mandatoryBonus + prefScore + subOffTieBreak + histTieBreak;
+        })
       );
 
       const assignments = maxWeightBipartiteMatching(weights);
@@ -999,17 +1239,17 @@ export const buildPlannedInGameSubs = (
         if (
           slotIdx !== undefined &&
           slotIdx >= 0 &&
-          slotIdx < chosenOutfield.length &&
+          slotIdx < candidateOutfield.length &&
           !assignedOutfieldIndices.has(slotIdx)
         ) {
           assignedOutfieldIndices.add(slotIdx);
-          windowPairs.push({ outSlot: chosenOutfield[slotIdx], subPl });
+          windowPairs.push({ outSlot: candidateOutfield[slotIdx], subPl });
         } else {
           unassignedSubs.push(subPl);
         }
       });
 
-      chosenOutfield.forEach((outSlot, slotIdx) => {
+      candidateOutfield.forEach((outSlot, slotIdx) => {
         if (!assignedOutfieldIndices.has(slotIdx) && unassignedSubs.length > 0) {
           const subPl = unassignedSubs.shift()!;
           windowPairs.push({ outSlot, subPl });
@@ -1044,6 +1284,9 @@ export const buildPlannedInGameSubs = (
         }
       }
     }
+
+    const remainingMins = Math.max(0, duration - lastTickMinute);
+    addPitchMinutes(simOnPitch, remainingMins);
   }
 
   return plannedInGameSubs;
@@ -1256,8 +1499,26 @@ export const rebalanceRemainingPeriods = (
   }
 
   // Track periods played so far across periods 1..departurePeriod for all active players
+  const periodDuration = fixture.periodDurationMinutes || settings.periodDurationMinutes || 25;
   const periodsPlayedMap = new Map<string, number>();
   activePlayers.forEach((p) => periodsPlayedMap.set(p.id, 0));
+  const playerPositionMinutes = new Map<string, Map<BroadPosition, number>>();
+
+  const recordRebalanceAssignments = (
+    entries: { playerId: string; position: string }[],
+    mins: number
+  ) => {
+    if (mins <= 0) return;
+    entries.forEach((entry) => {
+      const broad = positionToBroad(entry.position);
+      let posMap = playerPositionMinutes.get(entry.playerId);
+      if (!posMap) {
+        posMap = new Map<BroadPosition, number>();
+        playerPositionMinutes.set(entry.playerId, posMap);
+      }
+      posMap.set(broad, (posMap.get(broad) || 0) + mins);
+    });
+  };
 
   newLineups.forEach((lineup) => {
     lineup.onPitch.forEach((entry) => {
@@ -1265,6 +1526,7 @@ export const rebalanceRemainingPeriods = (
         periodsPlayedMap.set(entry.playerId, (periodsPlayedMap.get(entry.playerId) || 0) + 1);
       }
     });
+    recordRebalanceAssignments(lineup.onPitch, periodDuration);
   });
 
   // Track previous period bench IDs to prevent back-to-back benching
@@ -1383,7 +1645,13 @@ export const rebalanceRemainingPeriods = (
     const targetSlots = unassignedFormationSlots.slice(0, slotsNeeded);
     const weights: number[][] = selectedOutfield.map((player) =>
       targetSlots.map((slot) =>
-        getPositionPreferenceScore(player, slot.category, slot.code)
+        getPositionPreferenceScore(
+          player,
+          slot.category,
+          slot.code,
+          playerPositionMinutes.get(player.id),
+          periodDuration
+        )
       )
     );
 
@@ -1424,6 +1692,7 @@ export const rebalanceRemainingPeriods = (
     onPitchAssignments.forEach((item) => {
       periodsPlayedMap.set(item.playerId, (periodsPlayedMap.get(item.playerId) || 0) + 1);
     });
+    recordRebalanceAssignments(onPitchAssignments, periodDuration);
 
     newLineups.push({
       period,
@@ -1475,6 +1744,7 @@ export interface InMatchTracker {
   isOnPitch: boolean;
   currentPosition?: string;
   stintMinutes: number;
+  minutesByPosition?: Partial<Record<BroadPosition, number>>;
 }
 
 export interface OutgoingPitchMatch {
@@ -1486,7 +1756,8 @@ export interface OutgoingPitchMatch {
 
 /**
  * Finds the best on-pitch outfield player to rotate off for an incoming bench player,
- * strictly evaluating the incoming player's positional preferences in priority order,
+ * evaluating the incoming player's positional preferences & target percentage splits
+ * (with dynamic deficit boost when in-match positional minutes are supplied),
  * while never rotating off players who are locked/fixed in position all match.
  * When `ensureEveryoneSubbedOnce` is true, strictly prioritises on-pitch players who have NOT
  * spent any time on the bench yet this match (`!t.hasBeenSubThisMatch`) before rotating anyone off twice.
@@ -1495,7 +1766,9 @@ export const findBestOutgoingPitchPlayer = (
   incomingPlayer: Player,
   onPitchOutfield: InMatchTracker[],
   fixedPlayerIds: Set<string> = new Set(),
-  ensureEveryoneSubbedOnce: boolean = false
+  ensureEveryoneSubbedOnce: boolean = false,
+  incomingPositionMinutes?: Map<BroadPosition, number> | Partial<Record<BroadPosition, number>>,
+  nextStintMinutes: number = 10
 ): OutgoingPitchMatch | null => {
   const baseAvailableOutfield = onPitchOutfield.filter((t) => !fixedPlayerIds.has(t.playerId));
   if (baseAvailableOutfield.length === 0) return null;
@@ -1521,12 +1794,26 @@ export const findBestOutgoingPitchPlayer = (
     return b.stintMinutes - a.stintMinutes;
   };
 
-  // 1. Check each preferred position in strict preference order:
-  // Index 0 (Primary), Index 1 (Secondary), etc.
-  for (let rank = 0; rank < incomingPlayer.preferredPositions.length; rank++) {
-    const preferredBroad = incomingPlayer.preferredPositions[rank];
-    if (preferredBroad === 'Goalkeeper') continue; // Outfield subs do not sub into GK
+  // 1. Order preferred outfield positions dynamically using positionPercentages & in-match positional minutes
+  const rankedBroadPositions = incomingPlayer.preferredPositions
+    .map((broad, rank) => ({
+      broad,
+      rank,
+      score:
+        broad === 'Goalkeeper'
+          ? -1
+          : getPositionPreferenceScore(
+              incomingPlayer,
+              broad,
+              undefined,
+              incomingPositionMinutes,
+              nextStintMinutes
+            ),
+    }))
+    .filter((item) => item.broad !== 'Goalkeeper')
+    .sort((a, b) => b.score - a.score || a.rank - b.rank);
 
+  for (const { broad: preferredBroad, rank } of rankedBroadPositions) {
     // Find on-pitch players whose current position matches this preference
     const candidates = availableOutfield.filter((t) =>
       positionToBroad(t.currentPosition || '') === preferredBroad
@@ -1657,6 +1944,7 @@ export const generateSuggestedSubstitutions = (
         hasBeenSubThisMatch: false,
         isOnPitch: false,
         stintMinutes: 0,
+        minutesByPosition: {},
       });
     });
 
@@ -1732,6 +2020,21 @@ export const generateSuggestedSubstitutions = (
     return Math.min(maxPossible, Math.max(baseAuto, minNeededForEveryoneOnce));
   };
 
+  const advanceTrackerMinutes = (trackerMap: Map<string, InMatchTracker>, elapsed: number) => {
+    if (elapsed <= 0) return;
+    trackerMap.forEach((t) => {
+      if (t.isOnPitch) {
+        t.minutesThisMatch += elapsed;
+        t.stintMinutes += elapsed;
+        if (t.currentPosition) {
+          const broad = positionToBroad(t.currentPosition);
+          if (!t.minutesByPosition) t.minutesByPosition = {};
+          t.minutesByPosition[broad] = (t.minutesByPosition[broad] || 0) + elapsed;
+        }
+      }
+    });
+  };
+
   // =========================================================================
   // Strategy 1: Maximum Fair Play & Unused Subs Priority
   // =========================================================================
@@ -1757,12 +2060,7 @@ export const generateSuggestedSubstitutions = (
       lastTickMinute = minuteOffset;
 
       // Advance minutes for all players currently on pitch
-      tracker1.forEach((t) => {
-        if (t.isOnPitch) {
-          t.minutesThisMatch += elapsedSinceLastTick;
-          t.stintMinutes += elapsedSinceLastTick;
-        }
-      });
+      advanceTrackerMinutes(tracker1, elapsedSinceLastTick);
 
       // Find current bench and outfield pitch players (excluding fixed players from rotation off)
       const benchCandidates: InMatchTracker[] = [];
@@ -1815,12 +2113,14 @@ export const generateSuggestedSubstitutions = (
           continue;
         }
 
-        // Find best outgoing player among onPitchOutfield matching incoming's preference order
+        // Find best outgoing player among onPitchOutfield matching incoming's preference order & percentage split
         const matchResult = findBestOutgoingPitchPlayer(
           incoming.player,
           onPitchOutfield,
           fixedPlayerIds,
-          ensureEveryoneSubbedOnce
+          ensureEveryoneSubbedOnce,
+          incoming.minutesByPosition,
+          safeInterval
         );
         if (!matchResult) continue;
 
@@ -1842,15 +2142,19 @@ export const generateSuggestedSubstitutions = (
             ? `${preferenceRank + 1}th preference`
             : 'Tactical rotation';
 
+        const pctSuffix = hasExplicitPositionPercentages(incoming.player)
+          ? ` — target ${normalizePositionPercentages(incoming.player.preferredPositions, incoming.player.positionPercentages)[targetCategory] ?? 0}% ${targetCategory}`
+          : '';
+
         let reason = '';
         if (!incoming.hasPlayedThisMatch) {
-          reason = `Unused sub: ${incoming.player.name} rotated into ${targetCategory} (${rankLabel})`;
+          reason = `Unused sub: ${incoming.player.name} rotated into ${targetCategory} (${rankLabel}${pctSuffix})`;
         } else if (wasFirstRest) {
-          reason = `Everyone rests once: ${outgoing.player.name} (${outgoing.minutesThisMatch}m played) takes 1st bench stint for ${incoming.player.name} into ${targetCategory}`;
+          reason = `Everyone rests once: ${outgoing.player.name} (${outgoing.minutesThisMatch}m played) takes 1st bench stint for ${incoming.player.name} into ${targetCategory}${pctSuffix}`;
         } else if (outgoing.minutesThisMatch > incoming.minutesThisMatch) {
-          reason = `Game time balance: ${outgoing.player.name} (${outgoing.minutesThisMatch}m played) rotated for ${incoming.player.name} into ${targetCategory} (${rankLabel})`;
+          reason = `Game time balance: ${outgoing.player.name} (${outgoing.minutesThisMatch}m played) rotated for ${incoming.player.name} into ${targetCategory} (${rankLabel}${pctSuffix})`;
         } else {
-          reason = `Fresh legs rotation: ${incoming.player.name} rotated into ${targetCategory} (${rankLabel})`;
+          reason = `Fresh legs rotation: ${incoming.player.name} rotated into ${targetCategory} (${rankLabel}${pctSuffix})`;
         }
 
         subChanges.push({
@@ -1889,12 +2193,7 @@ export const generateSuggestedSubstitutions = (
 
     // Advance remaining minutes in the period
     const remainingPeriodMinutes = duration - lastTickMinute;
-    tracker1.forEach((t) => {
-      if (t.isOnPitch) {
-        t.minutesThisMatch += remainingPeriodMinutes;
-        t.stintMinutes += remainingPeriodMinutes;
-      }
-    });
+    advanceTrackerMinutes(tracker1, remainingPeriodMinutes);
   }
 
   // =========================================================================
@@ -1921,12 +2220,7 @@ export const generateSuggestedSubstitutions = (
       lastTickMinute = minuteOffset;
 
       // Advance minutes for all players currently on pitch
-      tracker2.forEach((t) => {
-        if (t.isOnPitch) {
-          t.minutesThisMatch += elapsedSinceLastTick;
-          t.stintMinutes += elapsedSinceLastTick;
-        }
-      });
+      advanceTrackerMinutes(tracker2, elapsedSinceLastTick);
 
       const subChanges: SingleSubChange[] = [];
 
@@ -1969,11 +2263,26 @@ export const generateSuggestedSubstitutions = (
         const candidatePool = unbenchedPool.length > 0 ? unbenchedPool : remainingOnPitch;
 
         let matched = false;
-        // Try preferences in order: 1st preference, then 2nd, then 3rd
-        for (let rank = 0; rank < inc.player.preferredPositions.length; rank++) {
-          const broad = inc.player.preferredPositions[rank];
-          if (broad === 'Goalkeeper') continue;
+        // Order preferences dynamically using positionPercentages & accumulated positional minutes
+        const dynamicPrefs = inc.player.preferredPositions
+          .map((broad, rank) => ({
+            broad,
+            rank,
+            score:
+              broad === 'Goalkeeper'
+                ? -1
+                : getPositionPreferenceScore(
+                    inc.player,
+                    broad,
+                    undefined,
+                    inc.minutesByPosition,
+                    safeInterval
+                  ),
+          }))
+          .filter((item) => item.broad !== 'Goalkeeper')
+          .sort((a, b) => b.score - a.score || a.rank - b.rank);
 
+        for (const { broad, rank } of dynamicPrefs) {
           const matchingOutfield = candidatePool.filter(
             (out) => positionToBroad(out.currentPosition || '') === broad
           );
@@ -2026,7 +2335,9 @@ export const generateSuggestedSubstitutions = (
             inc.player,
             candidatePool,
             fixedPlayerIds,
-            true
+            true,
+            inc.minutesByPosition,
+            safeInterval
           );
           if (fallbackMatch) {
             const { outgoing: out, targetPos, targetCategory } = fallbackMatch;
@@ -2067,12 +2378,7 @@ export const generateSuggestedSubstitutions = (
 
     // Advance remaining minutes in the period
     const remainingPeriodMinutes = duration - lastTickMinute;
-    tracker2.forEach((t) => {
-      if (t.isOnPitch) {
-        t.minutesThisMatch += remainingPeriodMinutes;
-        t.stintMinutes += remainingPeriodMinutes;
-      }
-    });
+    advanceTrackerMinutes(tracker2, remainingPeriodMinutes);
   }
 
   // =========================================================================
@@ -2094,12 +2400,7 @@ export const generateSuggestedSubstitutions = (
       lastTickMinute = m;
 
       // Advance minutes for all players currently on pitch
-      tracker3.forEach((t) => {
-        if (t.isOnPitch) {
-          t.minutesThisMatch += elapsedSinceLastTick;
-          t.stintMinutes += elapsedSinceLastTick;
-        }
-      });
+      advanceTrackerMinutes(tracker3, elapsedSinceLastTick);
 
       const initialBench = Array.from(tracker3.values()).filter(
         (t) => !t.isOnPitch && !fixedPlayerIds.has(t.playerId)
@@ -2155,17 +2456,24 @@ export const generateSuggestedSubstitutions = (
             inc.player,
             onPitch,
             fixedPlayerIds,
-            ensureEveryoneSubbedOnce
+            ensureEveryoneSubbedOnce,
+            inc.minutesByPosition,
+            safeInterval
           );
           if (!match) continue;
 
-          // Prioritize unplayed bench players, preference rank (0 = primary highest), minutes difference
+          // Prioritize unplayed bench players, positional percentage/deficit fit, and minutes difference
           let score = (match.outgoing.minutesThisMatch - inc.minutesThisMatch) * 10;
           if (!inc.hasPlayedThisMatch) score += 500;
           if (ensureEveryoneSubbedOnce && !match.outgoing.hasBeenSubThisMatch) score += 400;
-          if (match.preferenceRank === 0) score += 300;
-          else if (match.preferenceRank === 1) score += 150;
-          else if (match.preferenceRank === 2) score += 75;
+          score +=
+            getPositionPreferenceScore(
+              inc.player,
+              match.targetCategory,
+              match.targetPos,
+              inc.minutesByPosition,
+              safeInterval
+            ) * 3;
 
           if (!bestPair || score > (bestPair as { score: number }).score) {
             bestPair = { inc, outgoingMatch: match, score };
@@ -2228,12 +2536,7 @@ export const generateSuggestedSubstitutions = (
 
     // Advance remaining minutes in the period
     const remainingPeriodMinutes = duration - lastTickMinute;
-    tracker3.forEach((t) => {
-      if (t.isOnPitch) {
-        t.minutesThisMatch += remainingPeriodMinutes;
-        t.stintMinutes += remainingPeriodMinutes;
-      }
-    });
+    advanceTrackerMinutes(tracker3, remainingPeriodMinutes);
   }
 
   return [

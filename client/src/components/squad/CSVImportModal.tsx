@@ -3,6 +3,11 @@ import { Player, BroadPosition } from '../../types';
 import { Upload, X, FileSpreadsheet } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { trackCsvImport } from '../../utils/analytics';
+import {
+  normalizePositionPercentages,
+  sortPositionsByPercentage,
+  parsePositionPercentagesCsv,
+} from '../../utils/playerUtils';
 import { startTrace } from '../../utils/performance';
 
 interface CSVImportModalProps {
@@ -38,6 +43,13 @@ export const CSVImportModal: React.FC<CSVImportModalProps> = ({
 
       const first = lines[0].toLowerCase();
       const hasHeader = first.includes('name') || first.includes('player');
+      const headerDelimiter = lines[0].includes('\t') ? '\t' : ',';
+      const headerCols = hasHeader
+        ? lines[0].split(headerDelimiter).map((c) => c.replace(/^"|"$/g, '').trim().toLowerCase())
+        : [];
+      const pctColIndex = headerCols.findIndex((h) =>
+        ['positionpercentages', 'percentages', 'positionsplit', 'split'].includes(h)
+      );
       const dataLines = hasHeader ? lines.slice(1) : lines;
 
       const parsed: Partial<Player>[] = [];
@@ -48,11 +60,13 @@ export const CSVImportModal: React.FC<CSVImportModalProps> = ({
 
         const pName = parts[0];
         const pNum = parts[1] && !isNaN(Number(parts[1])) ? parseInt(parts[1], 10) : undefined;
-        const rawPref = parts[2] ? parts[2].split(/[;,|]/).map((s) => s.trim()).filter(Boolean) : [];
+        const rawPrefText = parts[2] || '';
+        const rawPref = rawPrefText ? rawPrefText.split(/[;,|]/).map((s) => s.trim()).filter(Boolean) : [];
         const validBroad: BroadPosition[] = ['Goalkeeper', 'Defence', 'Midfield', 'Attack'];
-        const preferred: BroadPosition[] = [];
+        let preferred: BroadPosition[] = [];
         rawPref.forEach((rp) => {
-          const found = validBroad.find((b) => b.toLowerCase() === rp.toLowerCase());
+          const cleanPosName = rp.replace(/[:=\s]+\d+(?:\.\d+)?%?$/, '').trim();
+          const found = validBroad.find((b) => b.toLowerCase() === cleanPosName.toLowerCase());
           if (found && !preferred.includes(found)) preferred.push(found);
         });
         if (preferred.length === 0) preferred.push('Midfield');
@@ -61,10 +75,26 @@ export const CSVImportModal: React.FC<CSVImportModalProps> = ({
         const signOnDate = parts[4] || undefined;
         const leaveDate = parts[5] || undefined;
 
+        const rawPctCol =
+          (pctColIndex >= 0 ? parts[pctColIndex] : undefined) ||
+          (parts[8] && /[:=\s]\d/.test(parts[8]) ? parts[8] : undefined) ||
+          (parts[6] && /[:=\s]\d/.test(parts[6]) ? parts[6] : undefined) ||
+          (rawPrefText && /\d/.test(rawPrefText) ? rawPrefText : undefined);
+
+        let positionPercentages: Partial<Record<BroadPosition, number>> | undefined;
+        if (rawPctCol) {
+          const parsedPcts = parsePositionPercentagesCsv(rawPctCol, preferred);
+          if (parsedPcts) {
+            positionPercentages = normalizePositionPercentages(preferred, parsedPcts);
+            preferred = sortPositionsByPercentage(preferred, positionPercentages);
+          }
+        }
+
         parsed.push({
           name: pName,
           squadNumber: pNum,
           preferredPositions: preferred,
+          ...(positionPercentages ? { positionPercentages } : {}),
           specificPositions: specific,
           signOnDate,
           leaveDate,
@@ -123,7 +153,7 @@ export const CSVImportModal: React.FC<CSVImportModalProps> = ({
             <div>
               <h3 className="text-base font-bold text-white">Import Squad via CSV / Spreadsheet</h3>
               <p className="text-xs text-slate-400">
-                Paste player rows or upload a file. Supported columns: Name, Number, PreferredPositions, SpecificPositions, SignOnDate, LeaveDate.
+                Paste player rows or upload a file. Supported columns: Name, Number, PreferredPositions, SpecificPositions, SignOnDate, LeaveDate, PositionPercentages.
               </p>
             </div>
           </div>
@@ -156,7 +186,7 @@ export const CSVImportModal: React.FC<CSVImportModalProps> = ({
               rows={5}
               value={csvRawText}
               onChange={(e) => parseCSVText(e.target.value)}
-              placeholder="Name, Number, Positions, Specific, SignOn, Leave&#10;Leo Davies, 7, Midfield, CM, 2026-09-01, &#10;Jack Wilson, 1, Goalkeeper, GK, , "
+              placeholder="Name, Number, Positions, Specific, SignOn, Leave, Matches, Mins, PositionPercentages&#10;Leo Davies, 7, Defence;Midfield, LB;CM, 2026-09-01, , , , Defence:80;Midfield:20&#10;Jack Wilson, 1, Goalkeeper, GK, , "
               className="w-full p-3 rounded-2xl bg-slate-950 border border-slate-800 text-slate-200 text-xs font-mono focus:outline-none focus:border-indigo-500 resize-none"
             />
           </div>
@@ -177,7 +207,13 @@ export const CSVImportModal: React.FC<CSVImportModalProps> = ({
                       <span className="font-semibold text-white truncate">{p.name}</span>
                     </div>
                     <div className="text-slate-400 truncate text-[10px]">
-                      {p.preferredPositions?.join(', ')}
+                      {p.preferredPositions
+                        ?.map((pos) =>
+                          p.positionPercentages?.[pos] !== undefined
+                            ? `${pos} ${p.positionPercentages[pos]}%`
+                            : pos
+                        )
+                        .join(', ')}
                       {p.specificPositions && p.specificPositions.length > 0
                         ? ` (${p.specificPositions.join(', ')})`
                         : ''}

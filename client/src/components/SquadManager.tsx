@@ -14,7 +14,11 @@ import {
   Upload,
   Lock,
 } from 'lucide-react';
-import { getPlayerInitials } from '../utils/playerUtils';
+import {
+  getPlayerInitials,
+  normalizePositionPercentages,
+  formatPositionPercentagesCsv,
+} from '../utils/playerUtils';
 import { getTodayDateString } from '../utils/dateUtils';
 import { CSVImportModal } from './squad/CSVImportModal';
 import { PlayerHolidayModal } from './squad/PlayerHolidayModal';
@@ -52,6 +56,7 @@ export const SquadManager: React.FC = () => {
       'LeaveDate',
       'MatchesPlayed',
       'TotalMinutesPlayed',
+      'PositionPercentages',
     ];
     const rows = players.map((p) => [
       `"${p.name.replace(/"/g, '""')}"`,
@@ -62,6 +67,7 @@ export const SquadManager: React.FC = () => {
       p.leaveDate || '',
       p.matchesPlayed || 0,
       p.totalMinutesPlayed || 0,
+      `"${formatPositionPercentagesCsv(p.preferredPositions, p.positionPercentages)}"`,
     ]);
     const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -88,6 +94,7 @@ export const SquadManager: React.FC = () => {
     name: string;
     squadNumber?: number;
     preferredPositions: Player['preferredPositions'];
+    positionPercentages?: Player['positionPercentages'];
     specificPositions?: string[];
     isFixedPosition?: boolean;
     fixedPosition?: string;
@@ -264,22 +271,43 @@ export const SquadManager: React.FC = () => {
                         )}
                       </div>
                       <div className="flex flex-wrap gap-1 mt-1">
-                        {player.preferredPositions.map((pos, pIdx) => (
-                          <span
-                            key={pos}
-                            className={`text-[10px] px-2 py-0.5 rounded font-medium flex items-center gap-1 ${
-                              pIdx === 0
-                                ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
-                                : 'bg-slate-800 text-slate-400'
-                            }`}
-                          >
-                            <span className="text-[9px] opacity-70 font-mono">#{pIdx + 1}</span>
-                            <span>{pos}</span>
-                            {pIdx === 0 && player.preferredPositions.length > 1 && (
-                              <span className="text-[8px] uppercase tracking-wider text-sky-400 font-bold">Primary</span>
-                            )}
-                          </span>
-                        ))}
+                        {(() => {
+                          const showPercentages =
+                            player.preferredPositions.length > 1 || Boolean(player.positionPercentages);
+                          const effectivePcts = showPercentages
+                            ? normalizePositionPercentages(
+                                player.preferredPositions,
+                                player.positionPercentages
+                              )
+                            : undefined;
+
+                          return player.preferredPositions.map((pos, pIdx) => {
+                            const pct = effectivePcts?.[pos];
+                            return (
+                              <span
+                                key={pos}
+                                className={`text-[10px] px-2 py-0.5 rounded font-medium flex items-center gap-1 ${
+                                  pIdx === 0
+                                    ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                <span className="text-[9px] opacity-70 font-mono">#{pIdx + 1}</span>
+                                <span>{pos}</span>
+                                {showPercentages && typeof pct === 'number' && (
+                                  <span className="text-[9px] font-mono font-bold opacity-90">
+                                    {pct}%
+                                  </span>
+                                )}
+                                {pIdx === 0 && player.preferredPositions.length > 1 && (
+                                  <span className="text-[8px] uppercase tracking-wider text-sky-400 font-bold">
+                                    Primary
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          });
+                        })()}
                       </div>
                       {player.specificPositions && player.specificPositions.length > 0 && (
                         <div className="flex flex-wrap gap-1 mt-1">

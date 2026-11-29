@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **Position Priority Percentages (e.g. 80% Defence / 20% Midfield)** ([#45](https://github.com/rossdevereux/subshuffle/issues/45)):
+  - When a player plays more than one position, coaches can now set custom target time splits (such as **80% Defence / 20% Midfield** or **50% Attack / 50% Midfield**) right inside the player profile using 1-tap presets (`80/20`, `70/30`, `60/40`, `50/50`) or smooth sliders that automatically balance to **100%**.
+  - SubShuffle's auto-rotation and rolling substitution plans track where each player plays during the match and rotate stints toward their target positional split—while always protecting equal playing time for everyone first.
+  - Player cards and CSV squad exports/imports now display and preserve your players' positional percentage splits.
 - **Whole-Game Continuous Sub Plan (No Periods)**:
   - Coaches can now remove halves/periods and run any fixture as a single **Whole Match Continuous Sub Plan** (in **Settings ⚙️**, **Edit Fixture**, or with one tap inside the **Live Match** console on web and mobile), scheduling rolling substitutions smoothly from kick-off to full-time.
 
