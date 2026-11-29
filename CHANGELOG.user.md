@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+- **Platform Security Hardening** ([#48](https://github.com/rossdevereux/subshuffle/issues/48)):
+  - Strengthened backend API authentication, strict per-team access controls, database security rules, billing webhook verification, and mobile sign-in handoff protections to better safeguard coach accounts and club fixture data.
+
 ## [1.13.2] - 2026-11-29
 
 ### Fixed

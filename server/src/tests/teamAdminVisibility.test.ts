@@ -122,9 +122,9 @@ describe('Team Admin Visibility & Access Suite', () => {
       assert.strictEqual(charlieAccess, false);
     });
 
-    it('allows unauthenticated guest browsing fallback for demo teams', () => {
+    it('denies unauthenticated access by default (client uses static demo mode)', () => {
       const unauthAccess = storage.hasTeamAccess(teamAliceCreated, undefined, undefined);
-      assert.strictEqual(unauthAccess, true);
+      assert.strictEqual(unauthAccess, false);
     });
   });
 
@@ -153,9 +153,9 @@ describe('Team Admin Visibility & Access Suite', () => {
       assert.strictEqual(teams.length, 0, 'New admin with no teams must receive an empty array, never demo teams');
     });
 
-    it('returns demo seed teams when unauthenticated (no userId)', async () => {
+    it('returns empty array [] when unauthenticated (no userId)', async () => {
       const demoTeams = await storage.getTeams(undefined, undefined);
-      assert.ok(demoTeams.length > 0, 'Unauthenticated visitor receives demo teams');
+      assert.deepStrictEqual(demoTeams, [], 'Unauthenticated caller must never receive stored tenant teams');
     });
   });
 

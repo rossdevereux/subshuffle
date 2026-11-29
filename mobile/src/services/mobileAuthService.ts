@@ -293,11 +293,33 @@ export async function ensureFreshIdToken(
   }
 }
 
+let pendingMobileAuthState: { value: string; expiresAt: number } | null = null;
+
+function generateMobileAuthState(): string {
+  const randA = Math.random().toString(36).slice(2);
+  const randB = Math.random().toString(36).slice(2);
+  return `${Date.now().toString(36)}_${randA}${randB}`;
+}
+
+/**
+ * Validates that a deep-link auth callback carries a matching active browser handoff nonce.
+ */
+export function isValidMobileAuthState(state?: string): boolean {
+  if (!pendingMobileAuthState) return false;
+  if (Date.now() > pendingMobileAuthState.expiresAt) {
+    pendingMobileAuthState = null;
+    return false;
+  }
+  return Boolean(state && state === pendingMobileAuthState.value);
+}
+
 /**
  * Opens the SubShuffle Web OAuth flow in the system browser for 1-tap Google Sign-In handoff.
  */
 export async function openGoogleBrowserSignIn(apiBaseUrl: string): Promise<void> {
-  const targetUrl = `${apiBaseUrl}/?mobileAuth=1`;
+  const state = generateMobileAuthState();
+  pendingMobileAuthState = { value: state, expiresAt: Date.now() + 5 * 60 * 1000 };
+  const targetUrl = `${apiBaseUrl}/?mobileAuth=1&mobileAuthState=${encodeURIComponent(state)}`;
   await Linking.openURL(targetUrl);
 }
 
@@ -342,7 +364,7 @@ export async function mobileSignInWithGoogleIdToken(
 }
 
 /**
- * Parses a deep link URL (`subshuffle://auth?idToken=...&refreshToken=...`) from the browser handoff.
+ * Parses a validated deep link URL (`subshuffle://auth?idToken=...&state=...`) from the browser handoff.
  */
 export async function parseAndSaveAuthDeepLink(url: string): Promise<MobileAuthUser | null> {
   if (!url || !url.includes('auth') || !url.includes('idToken=')) {
@@ -353,18 +375,18 @@ export async function parseAndSaveAuthDeepLink(url: string): Promise<MobileAuthU
     if (queryIndex === -1) return null;
     const params = parseQueryParams(url.slice(queryIndex + 1));
     const idToken = params.idToken;
-    const refreshToken = params.refreshToken || '';
+    const state = params.state;
     const uid = params.uid || 'user';
     const email = params.email || '';
     const displayName = params.displayName || undefined;
-    if (!idToken) return null;
+    if (!idToken || !isValidMobileAuthState(state)) return null;
 
     const user: MobileAuthUser = {
       uid,
       email,
       displayName,
       idToken,
-      refreshToken,
+      refreshToken: '',
       expiresAt: Date.now() + 50 * 60 * 1000,
     };
     await savePersistedPrefs({ user });

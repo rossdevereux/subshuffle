@@ -3,15 +3,17 @@ import { View, ActivityIndicator, Text, StyleSheet } from 'react-native';
 import { Redirect, useGlobalSearchParams } from 'expo-router';
 import { useMobileMatchday } from '../src/context/MobileMatchdayContext';
 
+import { isValidMobileAuthState } from '../src/services/mobileAuthService';
+
 /**
- * Handles the `subshuffle://auth?idToken=...` OAuth handoff route in Expo Router
+ * Handles the `subshuffle://auth?idToken=...&state=...` OAuth handoff route in Expo Router
  * so the user is seamlessly signed in and redirected to the main tabs without
  * ever hitting Expo Router's "Unmatched Route" screen.
  */
 export default function AuthCallbackRoute() {
   const params = useGlobalSearchParams<{
     idToken?: string;
-    refreshToken?: string;
+    state?: string;
     uid?: string;
     email?: string;
     displayName?: string;
@@ -19,16 +21,21 @@ export default function AuthCallbackRoute() {
   const { completeDeepLinkSignIn } = useMobileMatchday();
 
   useEffect(() => {
-    if (params?.idToken && typeof params.idToken === 'string') {
+    if (
+      params?.idToken &&
+      typeof params.idToken === 'string' &&
+      typeof params.state === 'string' &&
+      isValidMobileAuthState(params.state)
+    ) {
       completeDeepLinkSignIn({
         idToken: params.idToken,
-        refreshToken: typeof params.refreshToken === 'string' ? params.refreshToken : '',
+        refreshToken: '',
         uid: typeof params.uid === 'string' ? params.uid : 'user',
         email: typeof params.email === 'string' ? params.email : '',
         displayName: typeof params.displayName === 'string' ? params.displayName : undefined,
       });
     }
-  }, [params?.idToken, params?.refreshToken, params?.uid, params?.email, params?.displayName, completeDeepLinkSignIn]);
+  }, [params?.idToken, params?.state, params?.uid, params?.email, params?.displayName, completeDeepLinkSignIn]);
 
   return (
     <View style={styles.container}>
