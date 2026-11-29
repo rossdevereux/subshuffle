@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.4] - 2026-11-29
+
 ### Security
 - **Medium, Low & Dependency Supply-Chain Security Hardening** ([#49](https://github.com/rossdevereux/subshuffle/issues/49)):
   - Added [`securityHeaders.ts`](server/src/middleware/securityHeaders.ts) (`isAllowedCorsOrigin`, `securityHeadersMiddleware`, `stripProdErrorDetailsMiddleware`) and updated [`server/src/index.ts`](server/src/index.ts) + [`firebase.json`](firebase.json) to enforce origin-allowlisted CORS, `1mb` JSON limits, disabled `X-Powered-By`, HSTS, `Permissions-Policy`, `Content-Security-Policy` headers across all hosting targets, and stripped `details` from 4xx/5xx error payloads in production.
