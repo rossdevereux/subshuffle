@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-11-29
+
 ### Fixed
 - **Automatic Past-Day Fixture Completion & Nearest Upcoming Active Fixture Selection** ([#46](https://github.com/rossdevereux/subshuffle/issues/46)):
   - Added [`autoCompletePastFixture`](server/src/services/rotationService.ts) and [`StorageManager.autoCompletePastFixtures`](server/src/db/storage.ts) (wired into `GET /api/fixtures` and `GET /api/fixtures/:id` in [`api.ts`](server/src/routes/api.ts)) to automatically mark past-day fixtures (`date < today`) left as `Upcoming`, `In Progress`, or `isLive: true` as `Completed`, stop running `liveMatchState` period timers, and idempotently credit minutes without double-counting while leaving same-day fixtures active.
