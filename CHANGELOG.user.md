@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-11-29
+
+### Fixed
+- **Automatic Past-Match Completion & Smart Next-Game Selection** ([#46](https://github.com/rossdevereux/subshuffle/issues/46)):
+  - Old fixtures left as **Upcoming** or **In Progress** after their match day has passed now automatically mark themselves **Completed** and stop any leftover match timers, so past games never stay stuck as your active match.
+  - When opening SubShuffle on web or mobile (or switching teams), the app now automatically selects today's live match or your **nearest upcoming fixture** rather than an old game or a fixture weeks away.
+
 ## [1.13.0] - 2026-11-29
 
 ### Added

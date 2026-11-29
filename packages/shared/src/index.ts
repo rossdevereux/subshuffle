@@ -1,4 +1,5 @@
 export * from './types';
 export * from './formations';
 export * from './whatsappFormatter';
+export * from './fixtureSelection';
 

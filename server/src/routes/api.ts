@@ -643,7 +643,9 @@ router.get('/fixtures', async (req: AuthenticatedRequest, res: Response) => {
         return res.status(403).json({ error: 'Access denied to team fixtures' });
       }
       const fixtures = await storage.getFixtures(teamId);
-      return res.json(fixtures.filter((f) => f.teamId === teamId));
+      const teamFixtures = fixtures.filter((f) => f.teamId === teamId);
+      const reconciled = await storage.autoCompletePastFixtures(teamFixtures);
+      return res.json(reconciled);
     }
 
     // If no teamId, return only fixtures belonging to user-accessible teams
@@ -651,7 +653,8 @@ router.get('/fixtures', async (req: AuthenticatedRequest, res: Response) => {
     const accessibleTeamIds = new Set(accessibleTeams.map((t) => t.id));
     const allFixtures = await storage.getFixtures();
     const filteredFixtures = allFixtures.filter((f) => f.teamId && accessibleTeamIds.has(f.teamId));
-    res.json(filteredFixtures);
+    const reconciled = await storage.autoCompletePastFixtures(filteredFixtures);
+    res.json(reconciled);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to fetch fixtures', details: err.message });
   }
@@ -673,7 +676,8 @@ router.get('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => 
         return res.status(403).json({ error: 'Access denied to this fixture' });
       }
     }
-    res.json(fixture);
+    const [reconciled] = await storage.autoCompletePastFixtures([fixture]);
+    res.json(reconciled || fixture);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to fetch fixture', details: err.message });
   }

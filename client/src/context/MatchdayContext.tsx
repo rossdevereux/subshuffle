@@ -30,6 +30,7 @@ import {
 } from '../types';
 import { getFormationsForTeamSize, findFormation, DEFAULT_FORMATIONS } from '../utils/formations';
 import { DEMO_TEAMS, DEMO_PLAYERS, DEMO_FIXTURES, isDemoTeamId } from '../utils/demoData';
+import { autoCompletePastFixturesList, selectNearestActiveFixture } from '../utils/fixtureUtils';
 import { useLiveMatchStatus } from '../hooks/useLiveMatchStatus';
 import { runWithTrace } from '../utils/performance';
 
@@ -197,7 +198,12 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [activeTeamId, setActiveTeamIdState] = useState<string>(() => getInitialUrlState().teamId);
   const [players, setPlayers] = useState<Player[]>([]);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
-  const [activeFixtureId, setActiveFixtureId] = useState<string>(() => getInitialUrlState().fixtureId);
+  const [activeFixtureId, setActiveFixtureIdState] = useState<string>(() => getInitialUrlState().fixtureId);
+  const hasExplicitFixtureSelectionRef = useRef<boolean>(Boolean(getInitialUrlState().fixtureId));
+  const setActiveFixtureId = useCallback((id: string) => {
+    hasExplicitFixtureSelectionRef.current = Boolean(id);
+    setActiveFixtureIdState(id);
+  }, []);
   const [activePeriodState, setActivePeriodState] = useState<number>(1);
   const [selectedSwapSource, setSelectedSwapSource] = useState<SwapSource | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
@@ -261,20 +267,23 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveTeamIdState(newTeamId);
     setSelectedSwapSource(null);
     setActivePeriodState(1);
+    hasExplicitFixtureSelectionRef.current = false;
 
     if (!newTeamId) {
       setPlayers([]);
       setFixtures([]);
-      setActiveFixtureId('');
+      setActiveFixtureIdState('');
       return;
     }
 
     if (isDemoTeamId(newTeamId)) {
       const demoP = DEMO_PLAYERS.filter((p) => p.teamId === newTeamId);
-      const demoF = DEMO_FIXTURES.filter((f) => f.teamId === newTeamId);
+      const { fixtures: demoF } = autoCompletePastFixturesList(
+        DEMO_FIXTURES.filter((f) => f.teamId === newTeamId)
+      );
       setPlayers(demoP);
       setFixtures(demoF);
-      setActiveFixtureId(demoF[0]?.id || '');
+      setActiveFixtureIdState(selectNearestActiveFixture(demoF)?.id || '');
     } else {
       try {
         const cachedP = localStorage.getItem(`subshuffle_cached_players_${newTeamId}`);
@@ -282,16 +291,17 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const cachedF = localStorage.getItem(`subshuffle_cached_fixtures_${newTeamId}`);
         if (cachedF) {
           const parsedF: Fixture[] = JSON.parse(cachedF);
-          setFixtures(parsedF);
-          setActiveFixtureId(parsedF[0]?.id || '');
+          const { fixtures: normalizedF } = autoCompletePastFixturesList(parsedF);
+          setFixtures(normalizedF);
+          setActiveFixtureIdState(selectNearestActiveFixture(normalizedF)?.id || '');
         } else {
           setFixtures([]);
-          setActiveFixtureId('');
+          setActiveFixtureIdState('');
         }
       } catch (_) {
         setPlayers([]);
         setFixtures([]);
-        setActiveFixtureId('');
+        setActiveFixtureIdState('');
       }
     }
   }, []);
@@ -442,14 +452,17 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const demoTeam = DEMO_TEAMS[0];
     const demoPlayers = DEMO_PLAYERS.filter((p) => p.teamId === demoTeam.id);
-    const demoFixtures = DEMO_FIXTURES.filter((f) => f.teamId === demoTeam.id);
-    const firstFixture = demoFixtures[0];
+    const { fixtures: demoFixtures } = autoCompletePastFixturesList(
+      DEMO_FIXTURES.filter((f) => f.teamId === demoTeam.id)
+    );
+    const firstFixture = selectNearestActiveFixture(demoFixtures);
 
     setTeams(DEMO_TEAMS);
     setActiveTeamId(demoTeam.id);
     setPlayers(demoPlayers);
     setFixtures(demoFixtures);
-    setActiveFixtureId(firstFixture ? firstFixture.id : '');
+    hasExplicitFixtureSelectionRef.current = false;
+    setActiveFixtureIdState(firstFixture ? firstFixture.id : '');
     setActivePeriodState(1);
     setLoading(false);
 
@@ -482,7 +495,8 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveTeamId('');
     setPlayers([]);
     setFixtures([]);
-    setActiveFixtureId('');
+    hasExplicitFixtureSelectionRef.current = false;
+    setActiveFixtureIdState('');
 
     try {
       localStorage.removeItem('subshuffle_cached_teams');
@@ -685,25 +699,35 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (fRes.ok) {
         const fData: Fixture[] = await fRes.json();
         if (fData.length === 0 && isDemoTeamId(activeTeamId)) {
-          const demoF = DEMO_FIXTURES.filter((f) => f.teamId === activeTeamId);
+          const { fixtures: demoF } = autoCompletePastFixturesList(
+            DEMO_FIXTURES.filter((f) => f.teamId === activeTeamId)
+          );
           setFixtures(demoF);
-          if (demoF.length > 0 && (!activeFixtureId || !demoF.some((f) => f.id === activeFixtureId))) {
-            setActiveFixtureId(demoF[0].id);
-          }
+          const chosen = selectNearestActiveFixture(demoF, {
+            preferredFixtureId: activeFixtureId,
+            allowExplicitSelection: hasExplicitFixtureSelectionRef.current,
+          });
+          setActiveFixtureIdState(chosen?.id || '');
         } else {
-          setFixtures(fData);
+          const { fixtures: reconciledF } = autoCompletePastFixturesList(fData);
+          setFixtures(reconciledF);
           try {
-            localStorage.setItem(`subshuffle_cached_fixtures_${activeTeamId}`, JSON.stringify(fData));
+            localStorage.setItem(`subshuffle_cached_fixtures_${activeTeamId}`, JSON.stringify(reconciledF));
           } catch (_) {}
           const urlFixture = new URLSearchParams(window.location.search).get('fixture');
-          const matched = fData.find((f) => f.id === urlFixture);
+          const matched = urlFixture ? reconciledF.find((f) => f.id === urlFixture) : undefined;
           if (matched) {
-            setActiveFixtureId(matched.id);
-          } else if (fData.length > 0 && (!activeFixtureId || !fData.some((f) => f.id === activeFixtureId))) {
-            const upcoming = fData.find((f) => f.status === 'Upcoming') || fData[0];
-            setActiveFixtureId(upcoming.id);
-          } else if (fData.length === 0) {
-            setActiveFixtureId('');
+            hasExplicitFixtureSelectionRef.current = true;
+            setActiveFixtureIdState(matched.id);
+          } else if (reconciledF.length > 0) {
+            const chosen = selectNearestActiveFixture(reconciledF, {
+              preferredFixtureId: activeFixtureId,
+              allowExplicitSelection: hasExplicitFixtureSelectionRef.current,
+            });
+            setActiveFixtureIdState(chosen?.id || '');
+          } else {
+            hasExplicitFixtureSelectionRef.current = false;
+            setActiveFixtureIdState('');
           }
         }
       }
@@ -726,13 +750,16 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           localStorage.getItem(`subshuffle_cached_fixtures_${activeTeamId}`) ||
           localStorage.getItem(`squadrotate_cached_fixtures_${activeTeamId}`);
         if (cachedF) {
-          const fData: Fixture[] = JSON.parse(cachedF);
-          if (fData.length > 0) {
+          const rawF: Fixture[] = JSON.parse(cachedF);
+          if (rawF.length > 0) {
+            const { fixtures: fData } = autoCompletePastFixturesList(rawF);
             setFixtures(fData);
             hasCachedF = true;
-            if (!activeFixtureId || !fData.some((f) => f.id === activeFixtureId)) {
-              setActiveFixtureId(fData[0].id);
-            }
+            const chosen = selectNearestActiveFixture(fData, {
+              preferredFixtureId: activeFixtureId,
+              allowExplicitSelection: hasExplicitFixtureSelectionRef.current,
+            });
+            setActiveFixtureIdState(chosen?.id || '');
           }
         }
       } catch (cacheErr) {
@@ -745,11 +772,15 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setPlayers(DEMO_PLAYERS.filter((p) => p.teamId === activeTeamId));
         }
         if (!hasCachedF) {
-          const demoF = DEMO_FIXTURES.filter((f) => f.teamId === activeTeamId);
+          const { fixtures: demoF } = autoCompletePastFixturesList(
+            DEMO_FIXTURES.filter((f) => f.teamId === activeTeamId)
+          );
           setFixtures(demoF);
-          if (demoF.length > 0 && (!activeFixtureId || !demoF.some((f) => f.id === activeFixtureId))) {
-            setActiveFixtureId(demoF[0].id);
-          }
+          const chosen = selectNearestActiveFixture(demoF, {
+            preferredFixtureId: activeFixtureId,
+            allowExplicitSelection: hasExplicitFixtureSelectionRef.current,
+          });
+          setActiveFixtureIdState(chosen?.id || '');
         }
       } else {
         setError(err instanceof Error ? err.message : 'Offline pitch mode active');
@@ -778,7 +809,7 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Active fixture
   const activeFixture = useMemo(() => {
-    return fixtures.find((f) => f.id === activeFixtureId) || fixtures[0] || null;
+    return fixtures.find((f) => f.id === activeFixtureId) || selectNearestActiveFixture(fixtures) || null;
   }, [fixtures, activeFixtureId]);
 
   // Available formations for the current team size (5, 7, 9, 11 + customs)
@@ -1736,10 +1767,10 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       await fetch(`/api/fixtures/${id}`, { method: 'DELETE', headers });
       await refreshTeamData();
       if (activeFixtureId === id) {
+        hasExplicitFixtureSelectionRef.current = false;
         const remaining = fixtures.filter((f) => f.id !== id);
-        if (remaining.length > 0) {
-          setActiveFixtureId(remaining[0].id);
-        }
+        const nextActive = selectNearestActiveFixture(remaining);
+        setActiveFixtureIdState(nextActive?.id || '');
       }
     } catch (err) {
       console.error('Failed to delete fixture:', err);
