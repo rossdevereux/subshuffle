@@ -102,7 +102,7 @@ export const requireActiveSubscription = async (
   }
 
   try {
-    const sub = await storage.getUserSubscription(req.user.uid);
+    const sub = await storage.getUserSubscription(req.user.uid, req.user.email);
 
     if (isSubscriptionActive(sub)) {
       return next();

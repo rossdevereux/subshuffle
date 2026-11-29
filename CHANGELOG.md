@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-11-29
+
+### Fixed
+- **Reliable Stripe Payment Persistence, Webhook User Resolution & Invoice History Backfill** ([#47](https://github.com/rossdevereux/subshuffle/issues/47)):
+  - Added `subscription_data.metadata` (`uid`, `plan`) in `POST /api/billing/create-checkout-session` and extracted `extractInvoiceMetadata`, `extractInvoiceSubscriptionId`, and `persistStripeInvoicePayment` helpers in [`billing.ts`](server/src/routes/billing.ts) so Stripe invoice webhooks resolve both legacy (`invoice.subscription`) and nested (`invoice.parent.subscription_details.metadata.uid`) payloads.
+  - Enhanced `resolveUserForWebhook` in [`billing.ts`](server/src/routes/billing.ts) with Stripe Subscription/Customer API enrichment and Firebase Auth email fallback (`lookupAuthUserByEmail` in [`claims.ts`](server/src/auth/claims.ts)), prevented unresolved `invoice.payment_succeeded` / `invoice.payment_failed` events from being marked completed in `stripe_events` (returning HTTP `500` so Stripe retries cleanly), backfilled `checkout.session.completed` invoices, and expanded card brand/last4 metadata when missing.
+  - Updated [`StorageManager.getUserSubscription`](server/src/db/storage.ts), `saveUserSubscription`, `upsertAdminUser`, and [`requireActiveSubscription.ts`](server/src/middleware/requireActiveSubscription.ts) to preserve and backfill real user emails instead of retaining the `'user@therovers.local'` placeholder.
+  - Added [`syncBillingHistoryFromStripe`](server/src/routes/billing.ts) to automatically backfill historical Stripe invoices when `GET /api/billing/history` finds an empty local ledger or `?sync=true` is requested, and updated [`adminApi.ts`](client/src/utils/adminApi.ts) and [`SettingsModal.tsx`](client/src/components/SettingsModal.tsx) with a **Sync Invoices** control, error retry handling, and distinct active-subscriber empty state.
+  - Added automated unit and HTTP integration tests in [`billing.test.ts`](server/src/tests/billing.test.ts) and [`stripeBilling.test.ts`](server/src/tests/stripeBilling.test.ts).
+
 ## [1.13.1] - 2026-11-29
 
 ### Fixed

@@ -1486,15 +1486,23 @@ export class StorageManager {
           }
         : undefined;
 
+    const PLACEHOLDER_EMAIL = 'user@therovers.local';
+    const incomingEmail =
+      user.email && user.email !== PLACEHOLDER_EMAIL ? user.email : undefined;
+    const preservedEmail =
+      existingUser?.email && existingUser.email !== PLACEHOLDER_EMAIL
+        ? existingUser.email
+        : existingUser?.email;
+
     const result: AdminUser = {
-      email: user.email || existingUser?.email || 'user@therovers.local',
+      ...existingUser,
+      ...user,
+      uid: user.uid,
+      email: incomingEmail || preservedEmail || user.email || PLACEHOLDER_EMAIL,
       displayName: user.displayName || existingUser?.displayName || 'Club Member',
       role: user.role || existingUser?.role || 'viewer',
       creationTime: existingUser?.creationTime || user.creationTime || new Date().toISOString(),
       lastSignInTime: user.lastSignInTime || existingUser?.lastSignInTime || new Date().toISOString(),
-      ...existingUser,
-      ...user,
-      uid: user.uid,
     };
 
     if (mergedSubscription) {
@@ -1670,7 +1678,7 @@ export class StorageManager {
   }
 
   // ================= User Subscription & Monetisation =================
-  async getUserSubscription(uid: string): Promise<UserSubscription> {
+  async getUserSubscription(uid: string, email?: string): Promise<UserSubscription> {
     await this.ensureInitialized();
     const user = await this.getAdminUserByUid(uid);
     const now = Date.now();
@@ -1697,8 +1705,15 @@ export class StorageManager {
         }
       }
 
-      if (changed) {
-        await this.upsertAdminUser({ uid, subscription: sub });
+      const needsEmailBackfill = Boolean(
+        email && (!user.email || user.email === 'user@therovers.local')
+      );
+      if (changed || needsEmailBackfill) {
+        await this.upsertAdminUser({
+          uid,
+          ...(needsEmailBackfill ? { email } : {}),
+          subscription: sub,
+        });
       }
 
       return sub;
@@ -1716,15 +1731,20 @@ export class StorageManager {
 
     await this.upsertAdminUser({
       uid,
+      ...(email ? { email } : {}),
       subscription: initialSubscription,
     });
 
     return initialSubscription;
   }
 
-  async saveUserSubscription(uid: string, sub: Partial<UserSubscription>): Promise<UserSubscription> {
+  async saveUserSubscription(
+    uid: string,
+    sub: Partial<UserSubscription>,
+    email?: string
+  ): Promise<UserSubscription> {
     await this.ensureInitialized();
-    const existing = await this.getUserSubscription(uid);
+    const existing = await this.getUserSubscription(uid, email);
     const updated: UserSubscription = {
       ...existing,
       ...sub,
@@ -1735,6 +1755,7 @@ export class StorageManager {
     await this.upsertAdminUser({
       uid,
       ...(existingUser ? { ...existingUser } : {}),
+      ...(email ? { email } : {}),
       subscription: updated,
     });
 

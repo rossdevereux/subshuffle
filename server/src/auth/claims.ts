@@ -250,7 +250,7 @@ export async function listAllUsersWithClaims(): Promise<AdminUser[]> {
   const enrichedUsers: AdminUser[] = await Promise.all(
     Array.from(usersMap.values()).map(async (user) => {
       try {
-        const sub = await storage.getUserSubscription(user.uid);
+        const sub = await storage.getUserSubscription(user.uid, user.email);
         return {
           ...user,
           subscription: sub,
@@ -262,4 +262,25 @@ export async function listAllUsersWithClaims(): Promise<AdminUser[]> {
   );
 
   return enrichedUsers;
+}
+
+/**
+ * Looks up a Firebase Auth user by email for webhook fallback resolution.
+ * Returns null gracefully when Firebase Admin credentials are unavailable (e.g., local tests).
+ */
+export async function lookupAuthUserByEmail(
+  email: string
+): Promise<{ uid: string; email?: string; displayName?: string } | null> {
+  if (!email) return null;
+  try {
+    initFirebaseAdmin();
+    const record = await getAuth().getUserByEmail(email.trim());
+    return {
+      uid: record.uid,
+      email: record.email || email,
+      displayName: record.displayName || undefined,
+    };
+  } catch {
+    return null;
+  }
 }
