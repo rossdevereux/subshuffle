@@ -2,7 +2,7 @@
   "expo": {
     "name": "SubShuffle",
     "slug": "subshuffle",
-    "version": "1.12.5",
+    "version": "1.13.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-11-29
+
 ### Added
 - **Positional Priority Percentages (`80% / 20%` Time Splits)** ([#45](https://github.com/rossdevereux/subshuffle/issues/45)):
   - Extended `Player` with `positionPercentages?: Partial<Record<BroadPosition, number>>` in [`packages/shared/src/types.ts`](packages/shared/src/types.ts), [`server/src/types.ts`](server/src/types.ts), and [`client/src/types.ts`](client/src/types.ts).

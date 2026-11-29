@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-11-29
+
 ### Added
 - **Position Priority Percentages (e.g. 80% Defence / 20% Midfield)** ([#45](https://github.com/rossdevereux/subshuffle/issues/45)):
   - When a player plays more than one position, coaches can now set custom target time splits (such as **80% Defence / 20% Midfield** or **50% Attack / 50% Midfield**) right inside the player profile using 1-tap presets (`80/20`, `70/30`, `60/40`, `50/50`) or smooth sliders that automatically balance to **100%**.
