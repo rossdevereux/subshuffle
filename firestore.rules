@@ -7,18 +7,24 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function hasVerifiedEmail() {
+      return isAuthenticated() &&
+             request.auth.token.email != null &&
+             request.auth.token.email_verified == true;
+    }
+
     function userEmail() {
-      return request.auth.token.email != null ? request.auth.token.email.lower() : '';
+      return hasVerifiedEmail() ? request.auth.token.email.lower() : '';
     }
 
     // Check whether the authenticated user is the owner or in sharedWith for the given team data
     function hasTeamAccess(teamData) {
       return isAuthenticated() && (
         teamData.ownerId == request.auth.uid ||
-        (teamData.ownerEmail != null && teamData.ownerEmail.lower() == userEmail()) ||
+        (userEmail() != '' && teamData.ownerEmail != null && teamData.ownerEmail.lower() == userEmail()) ||
         (teamData.sharedWith != null && (
           request.auth.uid in teamData.sharedWith ||
-          userEmail() in teamData.sharedWith
+          (userEmail() != '' && userEmail() in teamData.sharedWith)
         ))
       );
     }
@@ -28,18 +34,25 @@ service cloud.firestore {
       return teamId != null && hasTeamAccess(get(/databases/$(database)/documents/teams/$(teamId)).data);
     }
 
+    function isTeamOwner(teamData) {
+      return isAuthenticated() && (
+        teamData.ownerId == request.auth.uid ||
+        (userEmail() != '' && teamData.ownerEmail != null && teamData.ownerEmail.lower() == userEmail())
+      );
+    }
+
     // Teams collection
     match /teams/{teamId} {
       allow read: if hasTeamAccess(resource.data);
-      allow create: if isAuthenticated() && (
-        request.resource.data.ownerId == request.auth.uid ||
-        (request.resource.data.ownerEmail != null && request.resource.data.ownerEmail.lower() == userEmail())
+      allow create: if isTeamOwner(request.resource.data);
+      allow update: if hasTeamAccess(resource.data) && (
+        isTeamOwner(resource.data) ||
+        (
+          request.resource.data.ownerId == resource.data.ownerId &&
+          request.resource.data.ownerEmail == resource.data.ownerEmail
+        )
       );
-      allow update: if hasTeamAccess(resource.data);
-      allow delete: if isAuthenticated() && (
-        resource.data.ownerId == request.auth.uid ||
-        (resource.data.ownerEmail != null && resource.data.ownerEmail.lower() == userEmail())
-      );
+      allow delete: if isTeamOwner(resource.data);
     }
 
     // Players collection: strictly restricted to caller's authorized teamId
@@ -64,16 +77,23 @@ service cloud.firestore {
       allow delete: if canAccessTeam(resource.data.teamId);
     }
 
-    // Settings (e.g. settings/club)
+    // Settings (e.g. settings/club) - server-managed only
     match /settings/{settingId} {
       allow read: if true;
-      allow write: if isAuthenticated();
+      allow write: if false;
     }
 
-    // Admin users
+    // Admin users, payment ledgers & webhook idempotency records - strictly server-only via Admin SDK
     match /adminUsers/{adminId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow read, write: if false;
+    }
+
+    match /users/{userId}/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /stripe_events/{eventId} {
+      allow read, write: if false;
     }
   }
 }

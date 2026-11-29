@@ -658,50 +658,59 @@ export class StorageManager {
   }
 
   // ================= Teams CRUD with User Isolation & Sharing =================
-  async getTeams(userId?: string, userEmail?: string): Promise<Team[]> {
+  private async getAllTeamsUnscoped(): Promise<Team[]> {
     await this.ensureInitialized();
     if (this.isFirestoreAvailable && this.firestoreInstance) {
       try {
         const snap = await this.firestoreInstance.collection('teams').get();
         if (!snap.empty) {
-          const allTeams: Team[] = snap.docs.map((doc: any) => ({ id: doc.id, ...doc.data() }));
-          const filtered = this.filterTeamsForUser(allTeams, userId, userEmail);
-          if (filtered.length > 0) return filtered;
-          // If no user teams found and unauthenticated, fall back to demo seed teams
-          if (!userId) {
-            return this.memoryStore.teams;
-          }
-          return [];
+          return snap.docs.map((doc: any) => ({ id: doc.id, ...doc.data() }));
         }
       } catch (err) {
         console.warn('Firestore read error, falling back to memory:', err);
       }
     }
-    const filtered = this.filterTeamsForUser(this.memoryStore.teams, userId, userEmail);
-    if (filtered.length === 0 && !userId) {
-      return this.memoryStore.teams;
+    return [...this.memoryStore.teams];
+  }
+
+  async getTeams(userId?: string, userEmail?: string): Promise<Team[]> {
+    await this.ensureInitialized();
+    if (!userId) {
+      return [];
     }
-    return filtered;
+    if (this.isFirestoreAvailable && this.firestoreInstance) {
+      try {
+        const snap = await this.firestoreInstance.collection('teams').get();
+        if (!snap.empty) {
+          const allTeams: Team[] = snap.docs.map((doc: any) => ({ id: doc.id, ...doc.data() }));
+          return this.filterTeamsForUser(allTeams, userId, userEmail);
+        }
+      } catch (err) {
+        console.warn('Firestore read error, falling back to memory:', err);
+      }
+    }
+    return this.filterTeamsForUser(this.memoryStore.teams, userId, userEmail);
   }
 
   hasTeamAccess(team: Team, userId?: string, userEmail?: string): boolean {
-    if (!userId) return true; // unauthenticated fallback for demo mode
+    if (!userId) return false;
     if (team.ownerId && team.ownerId === userId) return true;
-    if (userEmail && team.ownerEmail && team.ownerEmail.trim().toLowerCase() === userEmail.trim().toLowerCase()) return true;
+    const normalizedEmail = userEmail ? userEmail.trim().toLowerCase() : '';
+    if (normalizedEmail && team.ownerEmail && team.ownerEmail.trim().toLowerCase() === normalizedEmail) return true;
     if (team.sharedWith && Array.isArray(team.sharedWith)) {
-      if (userId && team.sharedWith.includes(userId)) return true;
-      if (userEmail && team.sharedWith.some((e) => typeof e === 'string' && e.trim().toLowerCase() === userEmail.trim().toLowerCase())) {
+      if (team.sharedWith.includes(userId)) return true;
+      if (normalizedEmail && team.sharedWith.some((e) => typeof e === 'string' && e.trim().toLowerCase() === normalizedEmail)) {
         return true;
       }
     }
     if (team.sharedMembers && Array.isArray(team.sharedMembers)) {
-      if (userId && team.sharedMembers.some((m) => m.userId === userId)) return true;
-      if (userEmail && team.sharedMembers.some((m) => m.email && m.email.trim().toLowerCase() === userEmail.trim().toLowerCase())) {
+      if (team.sharedMembers.some((m) => m.userId === userId)) return true;
+      if (normalizedEmail && team.sharedMembers.some((m) => m.email && m.email.trim().toLowerCase() === normalizedEmail)) {
         return true;
       }
     }
-    if (userEmail && team.pendingInvites && Array.isArray(team.pendingInvites)) {
-      if (team.pendingInvites.some((e) => typeof e === 'string' && e.trim().toLowerCase() === userEmail.trim().toLowerCase())) {
+    if (normalizedEmail && team.pendingInvites && Array.isArray(team.pendingInvites)) {
+      if (team.pendingInvites.some((e) => typeof e === 'string' && e.trim().toLowerCase() === normalizedEmail)) {
         return true;
       }
     }
@@ -709,8 +718,7 @@ export class StorageManager {
   }
 
   private filterTeamsForUser(allTeams: Team[], userId?: string, userEmail?: string): Team[] {
-    // If no userId provided, return all teams (demo/dev mode)
-    if (!userId) return allTeams;
+    if (!userId) return [];
 
     // Filter teams owned by user OR shared with user's email/id
     return allTeams.filter((t) => this.hasTeamAccess(t, userId, userEmail));
@@ -891,7 +899,7 @@ export class StorageManager {
     const normEmail = email.trim().toLowerCase();
     let updatedCount = 0;
 
-    const allTeams = await this.getTeams();
+    const allTeams = await this.getAllTeamsUnscoped();
     for (const team of allTeams) {
       let needsSave = false;
       const hasPending = team.pendingInvites && team.pendingInvites.some((e) => e.toLowerCase() === normEmail);
@@ -1964,7 +1972,7 @@ export class StorageManager {
       exportedAt: new Date().toISOString(),
       version: '1.0.0',
       clubSettings: await this.getClubSettings(),
-      teams: await this.getTeams(),
+      teams: await this.getAllTeamsUnscoped(),
       players: await this.getPlayers(),
       fixtures: await this.getFixtures(),
       users: await this.getAdminUsers(),

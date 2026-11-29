@@ -709,7 +709,11 @@ export const FixtureManager: React.FC = () => {
                   </div>
                   {fixture.groundAddress && (
                     <a
-                      href={fixture.mapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fixture.groundAddress)}`}
+                      href={
+                        fixture.mapsUrl && /^https:\/\//i.test(fixture.mapsUrl)
+                          ? fixture.mapsUrl
+                          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fixture.groundAddress)}`
+                      }
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}

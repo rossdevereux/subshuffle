@@ -79,6 +79,63 @@ function getWebhookSecret(): string | undefined {
 
 export const stripe = getStripeClient();
 
+const TRUSTED_REDIRECT_HOSTS = new Set([
+  'subshuffle.com',
+  'www.subshuffle.com',
+  'beta.subshuffle.com',
+  'subshuffle-beta.web.app',
+  'subshuffle-beta.firebaseapp.com',
+  'team-organiser-prod.web.app',
+  'team-organiser-prod.firebaseapp.com',
+]);
+
+/**
+ * Validates that a client-supplied redirect URL (checkout/portal) uses https (or http on local dev)
+ * and targets an allowlisted SubShuffle origin, preventing open redirects and javascript: URIs.
+ */
+export function validateSafeRedirectUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const extraHosts = (process.env.ALLOWED_REDIRECT_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const isLocalHost =
+      process.env.NODE_ENV !== 'production' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+
+    if (isLocalHost && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+      return parsed.toString();
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      (TRUSTED_REDIRECT_HOSTS.has(host) || extraHosts.includes(host))
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveTrustedOrigin(headerOrigin: unknown): string {
+  const validated = validateSafeRedirectUrl(headerOrigin);
+  if (validated) {
+    return new URL(validated).origin;
+  }
+  return process.env.NODE_ENV === 'production'
+    ? 'https://subshuffle.com'
+    : 'http://localhost:5173';
+}
+
+function normalizePaidPlanTier(rawPlan: unknown): SubscriptionTier {
+  return rawPlan === 'coach_annual' ? 'coach_annual' : 'coach_monthly';
+}
+
 /**
  * Maps a Stripe subscription status string to internal SubscriptionStatus.
  */
@@ -443,7 +500,7 @@ export async function processStripeWebhookEvent(
     case 'checkout.session.completed': {
       const session = event.data.object as Stripe.Checkout.Session;
       const uid = session.client_reference_id || (session.metadata?.uid as string);
-      const plan = (session.metadata?.plan as SubscriptionTier) || 'coach_monthly';
+      const plan = normalizePaidPlanTier(session.metadata?.plan);
       const sessionEmail =
         (session.customer_email || session.customer_details?.email || undefined) as
           | string
@@ -872,6 +929,25 @@ router.post('/create-checkout-session', requireAuth, async (req: AuthenticatedRe
       return res.status(400).json({ error: 'Invalid plan selected. Choose coach_monthly or coach_annual.' });
     }
 
+    const origin = resolveTrustedOrigin(req.headers.origin);
+    let finalSuccessUrl = `${origin}/#billing-success?session_id={CHECKOUT_SESSION_ID}`;
+    if (successUrl !== undefined) {
+      const validated = validateSafeRedirectUrl(successUrl);
+      if (!validated) {
+        return res.status(400).json({ error: 'Invalid successUrl redirect origin.' });
+      }
+      finalSuccessUrl = validated;
+    }
+
+    let finalCancelUrl = `${origin}/#billing-canceled`;
+    if (cancelUrl !== undefined) {
+      const validated = validateSafeRedirectUrl(cancelUrl);
+      if (!validated) {
+        return res.status(400).json({ error: 'Invalid cancelUrl redirect origin.' });
+      }
+      finalCancelUrl = validated;
+    }
+
     const planConfig = PRICING_PLANS[plan as keyof typeof PRICING_PLANS];
     const currentSub = await storage.getUserSubscription(uid, email);
     const stripeClient = getStripeClient();
@@ -880,15 +956,11 @@ router.post('/create-checkout-session', requireAuth, async (req: AuthenticatedRe
     if (!stripeClient) {
       const mockSessionId = `mock_session_${Date.now()}`;
       return res.json({
-        url: successUrl ? `${successUrl}?simulated=true&plan=${plan}` : `/#checkout-success?simulated=true&plan=${plan}`,
+        url: successUrl ? `${finalSuccessUrl}?simulated=true&plan=${plan}` : `/#checkout-success?simulated=true&plan=${plan}`,
         sessionId: mockSessionId,
         simulated: true,
       });
     }
-
-    const origin = req.headers.origin || 'http://localhost:5173';
-    const finalSuccessUrl = successUrl || `${origin}/#billing-success?session_id={CHECKOUT_SESSION_ID}`;
-    const finalCancelUrl = cancelUrl || `${origin}/#billing-canceled`;
 
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: 'subscription',
@@ -951,8 +1023,15 @@ router.post('/create-portal-session', requireAuth, async (req: AuthenticatedRequ
     const uid = req.user!.uid;
     const { returnUrl } = req.body;
     const currentSub = await storage.getUserSubscription(uid);
-    const origin = req.headers.origin || 'http://localhost:5173';
-    const finalReturnUrl = returnUrl || `${origin}/lineup`;
+    const origin = resolveTrustedOrigin(req.headers.origin);
+    let finalReturnUrl = `${origin}/lineup`;
+    if (returnUrl !== undefined) {
+      const validated = validateSafeRedirectUrl(returnUrl);
+      if (!validated) {
+        return res.status(400).json({ error: 'Invalid returnUrl redirect origin.' });
+      }
+      finalReturnUrl = validated;
+    }
     const stripeClient = getStripeClient();
 
     if (!stripeClient || !currentSub?.stripeCustomerId) {
@@ -989,7 +1068,13 @@ router.post('/webhook', async (req: AuthenticatedRequest, res: Response) => {
     const stripeClient = getStripeClient();
     const webhookSecret = getWebhookSecret();
 
-    if (stripeClient && webhookSecret && sig) {
+    if (process.env.NODE_ENV === 'production' || webhookSecret) {
+      if (!stripeClient || !webhookSecret) {
+        return res.status(503).json({ error: 'Stripe webhook verification is not configured' });
+      }
+      if (!sig) {
+        return res.status(400).send('Webhook signature error: Missing stripe-signature header');
+      }
       const rawBody = req.rawBody || (req.body instanceof Buffer ? req.body : Buffer.from(JSON.stringify(req.body)));
       event = stripeClient.webhooks.constructEvent(rawBody, sig, webhookSecret);
     } else {

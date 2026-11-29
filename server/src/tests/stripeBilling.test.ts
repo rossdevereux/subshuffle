@@ -682,12 +682,29 @@ describe('Stripe Billing & Free Trial Monetisation Suite (Issue #6)', () => {
         assert.ok(Array.isArray(historyData.payments));
         assert.ok(historyData.payments.some((p: any) => p.id === 'in_http_nov24'));
 
-        // 3. Verify unresolved invoice webhook returns HTTP 500 in production so Stripe retries
+        // 3. Verify unsigned webhook returns 400 and unresolved signed webhook returns HTTP 500 in production
         process.env.NODE_ENV = 'production';
-        setStripeClientForTesting(null);
-        const unresolvedWebhookRes = await fetch(`${baseUrl}/billing/webhook`, {
+        const prevWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+        process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_mock_secret';
+        setStripeClientForTesting({
+          webhooks: {
+            constructEvent: (rawBody: Buffer) => JSON.parse(rawBody.toString('utf8')),
+          },
+        } as any);
+
+        const missingSigRes = await fetch(`${baseUrl}/billing/webhook`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: 'evt_missing_sig', type: 'invoice.payment_succeeded', data: { object: {} } }),
+        });
+        assert.equal(missingSigRes.status, 400);
+
+        const unresolvedWebhookRes = await fetch(`${baseUrl}/billing/webhook`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'stripe-signature': 't=123,v1=mock_sig',
+          },
           body: JSON.stringify({
             id: 'evt_http_unresolved_1',
             type: 'invoice.payment_succeeded',
@@ -703,6 +720,12 @@ describe('Stripe Billing & Free Trial Monetisation Suite (Issue #6)', () => {
           }),
         });
         assert.equal(unresolvedWebhookRes.status, 500);
+
+        if (prevWebhookSecret === undefined) {
+          delete process.env.STRIPE_WEBHOOK_SECRET;
+        } else {
+          process.env.STRIPE_WEBHOOK_SECRET = prevWebhookSecret;
+        }
       } finally {
         process.env.NODE_ENV = prevEnv;
         setStripeClientForTesting(undefined);
