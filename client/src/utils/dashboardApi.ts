@@ -20,7 +20,7 @@ export async function fetchTeamDashboardSummary(
         if (token) {
           headers['Authorization'] = `Bearer ${token}`;
         }
-        if (userId) {
+        if (import.meta.env.DEV && userId) {
           headers['x-user-id'] = userId;
         }
 

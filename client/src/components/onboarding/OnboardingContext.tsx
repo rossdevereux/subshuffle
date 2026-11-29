@@ -66,7 +66,7 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       };
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
-      } else if (currentUser?.uid) {
+      } else if (import.meta.env.DEV && currentUser?.uid) {
         headers['x-user-id'] = currentUser.uid;
         headers['x-user-email'] = currentUser.email || '';
         headers['Authorization'] = 'Bearer mock-dev-token';
@@ -92,7 +92,7 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const headers: Record<string, string> = {};
         if (token) {
           headers['Authorization'] = `Bearer ${token}`;
-        } else if (currentUser?.uid) {
+        } else if (import.meta.env.DEV && currentUser?.uid) {
           headers['x-user-id'] = currentUser.uid;
           headers['x-user-email'] = currentUser.email || '';
           headers['Authorization'] = 'Bearer mock-dev-token';

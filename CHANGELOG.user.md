@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+- **Privacy, Infrastructure & Browser Header Hardening** ([#49](https://github.com/rossdevereux/subshuffle/issues/49)):
+  - Added stricter browser security headers (CSP, HSTS, and permissions policies), API origin restrictions, support form rate-limiting, automatic Stripe subscription cancellation and full payment record removal when deleting an account, and updated backend/web dependencies.
+
 ## [1.13.3] - 2026-11-29
 
 ### Security

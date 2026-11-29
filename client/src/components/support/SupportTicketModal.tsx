@@ -178,7 +178,11 @@ export const SupportTicketModal: React.FC<SupportTicketModalProps> = ({
       const token = await getAuthToken();
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
-        Authorization: token ? `Bearer ${token}` : 'Bearer mock-dev-token',
+        ...(token
+          ? { Authorization: `Bearer ${token}` }
+          : import.meta.env.DEV
+          ? { Authorization: 'Bearer mock-dev-token' }
+          : {}),
       };
 
       const telemetry = gatherSupportTelemetry({

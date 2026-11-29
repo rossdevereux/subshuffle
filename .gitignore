@@ -162,3 +162,6 @@ mobile/*.apk
 mobile/*.aab
 mobile/*.ipa
 
+# Server local runtime data store
+server/data/store.json
+

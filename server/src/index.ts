@@ -6,6 +6,11 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { requireAuth, optionalAuth, AuthenticatedRequest } from './middleware/auth.js';
+import {
+  isAllowedCorsOrigin,
+  securityHeadersMiddleware,
+  stripProdErrorDetailsMiddleware,
+} from './middleware/securityHeaders.js';
 
 import apiRouter from './routes/api.js';
 import adminRouter from './routes/admin.js';
@@ -18,11 +23,26 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const port = parseInt(process.env.PORT || '8080', 10);
 
+app.disable('x-powered-by');
+app.use(securityHeadersMiddleware);
+app.use(stripProdErrorDetailsMiddleware);
+
 // Basic middleware
-app.use(cors({ exposedHeaders: ['ETag'] }));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || isAllowedCorsOrigin(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    exposedHeaders: ['ETag'],
+  })
+);
 app.use(compression({ threshold: 256 }));
 app.use(
   express.json({
+    limit: '1mb',
     verify: (req: any, _res, buf) => {
       req.rawBody = buf;
     },
