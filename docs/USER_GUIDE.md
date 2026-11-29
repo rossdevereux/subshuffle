@@ -389,7 +389,7 @@ Need help on matchday, want to suggest a grassroots feature, or spotted a bug on
 *A: SubShuffle monitors network latency and client operations in real-time using Firebase Performance Monitoring. Core workflows like rotation calculations and live touchline substitutions are benchmarked continuously to ensure smooth performance even on low-end mobile devices and flaky touchline connections.*
 
 **Q: How can I download a VAT receipt to claim my subscription back from my grassroots club?**  
-*A: Open **Settings** (gear icon) and select the **Billing & Plan** tab. Under **Payment History & Receipts**, you can view your past payments and click **📄 Receipt ↗** next to any invoice to view or download an official PDF receipt for your club treasurer. Receipts are automatically retained for 24 months.*
+*A: Open **Settings** (gear icon) and select the **Billing & Plan** tab. Under **Payment History & Receipts**, you can view your past payments and click **📄 Receipt ↗** next to any invoice to view or download an official PDF receipt for your club treasurer. If a recent invoice is missing, click **Sync Invoices** to pull any historical Stripe invoices into your account. Receipts are automatically retained for 24 months.*
 
 **Q: How do I report an issue or request a new coaching feature?**  
 *A: Tap your profile avatar in the top right (or look in the page footer) and select **💬 Help & Feedback**. Pick whether you are reporting a bug, suggesting a feature, or asking a question, type a quick summary, and submit. You will immediately receive an `OPS` ticket reference key.*

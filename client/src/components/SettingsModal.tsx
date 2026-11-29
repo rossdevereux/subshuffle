@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { useMatchday } from '../context/MatchdayContext';
 import { TeamSettings, PaymentRecord } from '../types';
 import { getFormationsForTeamSize } from '../utils/formations';
-import { Sliders, X, Check, Plus, CreditCard, Sparkles, ExternalLink, ShieldCheck, Clock, Zap, Crown, FileText, Trash2 } from 'lucide-react';
+import { Sliders, X, Check, Plus, CreditCard, Sparkles, ExternalLink, ShieldCheck, Clock, Zap, Crown, FileText, Trash2, RefreshCw } from 'lucide-react';
 import { LanguageSelector } from './LanguageSelector';
 import { getAuthToken } from '../firebase';
 import { fetchBillingHistory } from '../utils/adminApi';
@@ -29,25 +29,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loadingPayments, setLoadingPayments] = useState(false);
+  const [syncingPayments, setSyncingPayments] = useState(false);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
+
+  const loadPayments = useCallback(async (sync = false) => {
+    if (sync) {
+      setSyncingPayments(true);
+    } else {
+      setLoadingPayments(true);
+    }
+    setPaymentsError(null);
+    try {
+      const list = await fetchBillingHistory(sync);
+      setPayments(list);
+    } catch (err) {
+      console.warn('Could not load billing history:', err);
+      setPaymentsError('Unable to load payment history right now.');
+    } finally {
+      setLoadingPayments(false);
+      setSyncingPayments(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isOpen || activeModalTab !== 'billing') return;
-    let cancelled = false;
-    setLoadingPayments(true);
-    fetchBillingHistory()
-      .then((list) => {
-        if (!cancelled) setPayments(list);
-      })
-      .catch((err) => {
-        console.warn('Could not load billing history:', err);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPayments(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, activeModalTab]);
+    loadPayments(false);
+  }, [isOpen, activeModalTab, loadPayments]);
 
   useEffect(() => {
     setFormData(settings);
@@ -337,7 +344,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3"
               data-testid="payment-history-panel"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-slate-200 font-bold text-xs flex items-center gap-1.5">
                     <FileText className="w-3.5 h-3.5 text-emerald-400" />
@@ -347,18 +354,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Download VAT invoices for grassroots club expense reimbursement (retained for 24 months)
                   </div>
                 </div>
+                {subscription?.status !== 'trialing' && (
+                  <button
+                    type="button"
+                    onClick={() => loadPayments(true)}
+                    disabled={loadingPayments || syncingPayments}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold border border-slate-700 transition-all disabled:opacity-50 shrink-0"
+                    data-testid="sync-invoices-btn"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${syncingPayments ? 'animate-spin' : ''}`} />
+                    <span>{syncingPayments ? 'Syncing...' : 'Sync Invoices'}</span>
+                  </button>
+                )}
               </div>
 
               {loadingPayments ? (
                 <div className="py-4 text-center text-slate-400 text-[11px]">
                   Loading payment history...
                 </div>
+              ) : paymentsError ? (
+                <div
+                  className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-200 text-[11px] flex flex-col items-center gap-2 text-center"
+                  data-testid="payment-history-error"
+                >
+                  <span>{paymentsError}</span>
+                  <button
+                    type="button"
+                    onClick={() => loadPayments(true)}
+                    className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 font-semibold border border-rose-400/40 transition-all"
+                    data-testid="retry-payments-btn"
+                  >
+                    Retry
+                  </button>
+                </div>
               ) : payments.length === 0 ? (
                 <div
-                  className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800/80 text-slate-400 text-[11px] leading-relaxed text-center"
+                  className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800/80 text-slate-400 text-[11px] leading-relaxed text-center space-y-2.5"
                   data-testid="payment-history-empty"
                 >
-                  You are currently on the 14-day free trial. Your first invoice will appear here once your subscription begins.
+                  {subscription?.status === 'active' ||
+                  subscription?.status === 'past_due' ||
+                  subscription?.status === 'canceled' ? (
+                    <>
+                      <div>No stored invoices were found yet for your active subscription.</div>
+                      <button
+                        type="button"
+                        onClick={() => loadPayments(true)}
+                        disabled={syncingPayments}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 font-semibold border border-emerald-500/30 transition-all disabled:opacity-50"
+                        data-testid="empty-sync-invoices-btn"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${syncingPayments ? 'animate-spin' : ''}`} />
+                        <span>{syncingPayments ? 'Syncing Invoices...' : 'Sync Invoices from Stripe'}</span>
+                      </button>
+                    </>
+                  ) : (
+                    <div>
+                      You are currently on the 30-day free trial. Your first invoice will appear here once your subscription begins.
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Payment History & Receipt Sync Fix** ([#47](https://github.com/rossdevereux/subshuffle/issues/47)):
+  - Fixed an issue where subscription payments processed by Stripe were not always linked back to a coach's account and stored in **Payment History & Receipts**.
+  - Opening **Settings ⚙️ -> Billing & Plan** now automatically imports any missing past Stripe invoices into your receipt ledger, and active subscribers also have a **Sync Invoices** button to refresh invoices and VAT receipts on demand.
+
 ## [1.13.1] - 2026-11-29
 
 ### Fixed

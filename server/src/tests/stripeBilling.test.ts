@@ -5,7 +5,7 @@ import { AddressInfo } from 'node:net';
 import express from 'express';
 import { storage } from '../db/storage.js';
 import apiRouter from '../routes/api.js';
-import billingRouter from '../routes/billing.js';
+import billingRouter, { setStripeClientForTesting } from '../routes/billing.js';
 import adminRouter from '../routes/admin.js';
 import {
   isSubscriptionActive,
@@ -605,6 +605,108 @@ describe('Stripe Billing & Free Trial Monetisation Suite (Issue #6)', () => {
 
       // Clean up
       await storage.deleteAdminUser(targetCoachUid);
+    });
+
+    it('forwards subscription_data.metadata during checkout, returns 500 on unresolved production webhook, and backfills GET /api/billing/history', async () => {
+      let capturedCheckoutParams: any = null;
+      const nov24Sec = Math.floor(new Date('2026-11-24T11:00:00.000Z').getTime() / 1000);
+
+      setStripeClientForTesting({
+        checkout: {
+          sessions: {
+            create: async (params: any) => {
+              capturedCheckoutParams = params;
+              return { id: 'cs_live_mock_1', url: 'https://checkout.stripe.com/pay/cs_live_mock_1' };
+            },
+          },
+        },
+        customers: {
+          list: async () => ({
+            data: [{ id: 'cus_hist_sync_1' }],
+          }),
+        },
+        invoices: {
+          list: async () => ({
+            data: [
+              {
+                id: 'in_http_nov24',
+                customer: 'cus_hist_sync_1',
+                status: 'paid',
+                amount_paid: 150,
+                currency: 'gbp',
+                customer_email: testUserEmail,
+                hosted_invoice_url: 'https://invoice.stripe.com/i/in_http_nov24',
+                invoice_pdf: 'https://pay.stripe.com/invoice/in_http_nov24/pdf',
+                status_transitions: { paid_at: nov24Sec },
+                payment_intent: {
+                  payment_method: { card: { brand: 'visa', last4: '4242' } },
+                },
+                lines: { data: [{ description: 'SubShuffle Coach Monthly' }] },
+              },
+            ],
+          }),
+        },
+      } as any);
+
+      const prevEnv = process.env.NODE_ENV;
+      try {
+        // 1. Verify subscription_data.metadata is sent on checkout session creation
+        const checkoutRes = await fetch(`${baseUrl}/billing/create-checkout-session`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-id': testUserId,
+            'x-user-email': testUserEmail,
+            'x-user-role': 'coach',
+            Authorization: 'Bearer mock-dev-token',
+          },
+          body: JSON.stringify({ plan: 'coach_monthly' }),
+        });
+        assert.equal(checkoutRes.status, 200);
+        assert.deepEqual(capturedCheckoutParams?.subscription_data?.metadata, {
+          uid: testUserId,
+          plan: 'coach_monthly',
+        });
+
+        // 2. Verify GET /api/billing/history automatically backfills from Stripe invoices
+        const historyRes = await fetch(`${baseUrl}/billing/history`, {
+          headers: {
+            'x-user-id': testUserId,
+            'x-user-email': testUserEmail,
+            'x-user-role': 'coach',
+            Authorization: 'Bearer mock-dev-token',
+          },
+        });
+        assert.equal(historyRes.status, 200);
+        const historyData = await historyRes.json();
+        assert.ok(Array.isArray(historyData.payments));
+        assert.ok(historyData.payments.some((p: any) => p.id === 'in_http_nov24'));
+
+        // 3. Verify unresolved invoice webhook returns HTTP 500 in production so Stripe retries
+        process.env.NODE_ENV = 'production';
+        setStripeClientForTesting(null);
+        const unresolvedWebhookRes = await fetch(`${baseUrl}/billing/webhook`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: 'evt_http_unresolved_1',
+            type: 'invoice.payment_succeeded',
+            data: {
+              object: {
+                id: 'in_http_unresolved_1',
+                customer: 'cus_completely_unknown',
+                customer_email: 'missing@nowhere.local',
+                amount_paid: 150,
+                currency: 'gbp',
+              },
+            },
+          }),
+        });
+        assert.equal(unresolvedWebhookRes.status, 500);
+      } finally {
+        process.env.NODE_ENV = prevEnv;
+        setStripeClientForTesting(undefined);
+      }
     });
   });
 });
