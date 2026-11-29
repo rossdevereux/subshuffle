@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-11-29
+
 ### Fixed
 - **Payment History & Receipt Sync Fix** ([#47](https://github.com/rossdevereux/subshuffle/issues/47)):
   - Fixed an issue where subscription payments processed by Stripe were not always linked back to a coach's account and stored in **Payment History & Receipts**.

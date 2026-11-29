@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-11-29
+
 ### Fixed
 - **Reliable Stripe Payment Persistence, Webhook User Resolution & Invoice History Backfill** ([#47](https://github.com/rossdevereux/subshuffle/issues/47)):
   - Added `subscription_data.metadata` (`uid`, `plan`) in `POST /api/billing/create-checkout-session` and extracted `extractInvoiceMetadata`, `extractInvoiceSubscriptionId`, and `persistStripeInvoicePayment` helpers in [`billing.ts`](server/src/routes/billing.ts) so Stripe invoice webhooks resolve both legacy (`invoice.subscription`) and nested (`invoice.parent.subscription_details.metadata.uid`) payloads.
