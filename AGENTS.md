@@ -34,5 +34,6 @@ Delegate domain-specific tasks to the specialized subagents configured in [`.age
 - **`qa-test-specialist`** ([`qa-test-specialist.md`](.agents/agents/qa-test-specialist.md)): Server unit/integration tests (`npm test`), Playwright E2E suites across desktop/mobile/tablet (`npm run test:e2e`), and build/type verification.
 - **`release-docs-compliance-specialist`** ([`release-docs-compliance-specialist.md`](.agents/agents/release-docs-compliance-specialist.md)): Dual-changelog sync (`CHANGELOG.md` & `CHANGELOG.user.md`), `docs/USER_GUIDE.md` updates (`npm run lint:docs`), GDPR/Google Play compliance, and `beta` staging branch gatekeeping.
 - **`devops-integrations-specialist`** ([`devops-integrations-specialist.md`](.agents/agents/devops-integrations-specialist.md)): Cloud Run zero-idle-cost hosting, Firebase multi-site rewrites (`live` & `beta`), `firestore.rules`, Stripe Billing webhooks, Jira Service Management support desk, and GitHub Actions CI/CD.
+- **`security-pentest-specialist`** ([`security-pentest-specialist.md`](.agents/agents/security-pentest-specialist.md)): Authorized local security audits, OWASP/IDOR/RBAC verification, Firestore rules inspection, webhook integrity checks, dependency/secret scanning, and defensive security regression tests (`server/src/tests/`).
 
 

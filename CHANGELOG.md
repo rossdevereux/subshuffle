@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Security Audit & Defensive Penetration Testing Subagent**:
+  - Added [`security-pentest-specialist.md`](.agents/agents/security-pentest-specialist.md) and registered it in [`AGENTS.md`](AGENTS.md) to conduct authorized workspace security reviews, RBAC/IDOR authorization checks, Firestore rules audits, webhook integrity reviews, dependency/secret scanning, and local mock-harness security regression tests.
+
 ## [1.13.2] - 2026-11-29
 
 ### Fixed
