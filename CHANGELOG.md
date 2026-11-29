@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-11-29
+
 ### Security
 - **Critical & High Authentication, Tenant Isolation, Firestore Rules, Webhook & OAuth Hardening** ([#48](https://github.com/rossdevereux/subshuffle/issues/48)):
   - Hardened [`optionalAuth`](server/src/middleware/auth.ts), `requireAuth`, and [`requireActiveSubscription`](server/src/middleware/requireActiveSubscription.ts) so spoofing headers (`x-user-*`, `x-subscription-*`, `x-bypass-subscription`), mock tokens, and unverified base64 JWTs are strictly rejected in production.
