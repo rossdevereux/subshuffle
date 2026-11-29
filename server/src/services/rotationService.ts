@@ -2750,3 +2750,164 @@ export const clampLiveMatchStateTimers = (
 
   return { state: clampedState, didAutoStop };
 };
+
+function normalizeDateOnly(dateStr?: string): string {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const match = dateStr.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
+
+export const getServerTodayDateString = (now: Date = new Date()): string =>
+  now.toISOString().split('T')[0];
+
+/**
+ * Returns true if the fixture's match date is strictly before today (YYYY-MM-DD).
+ */
+export const isPastFixtureDay = (fixtureDate?: string, todayStr?: string): boolean => {
+  const normalized = normalizeDateOnly(fixtureDate);
+  if (!normalized) return false;
+  const today = normalizeDateOnly(todayStr) || getServerTodayDateString();
+  return normalized < today;
+};
+
+/**
+ * Stops all running timers in a LiveMatchState while preserving accumulated elapsed seconds.
+ */
+export const stopFixtureLiveTimers = (
+  liveMatchState?: LiveMatchState
+): LiveMatchState | undefined => {
+  if (!liveMatchState) return undefined;
+
+  let updatedTimers: Record<number, LiveMatchPeriodTimer> | undefined = liveMatchState.periodTimers;
+  if (liveMatchState.periodTimers) {
+    updatedTimers = {};
+    Object.entries(liveMatchState.periodTimers).forEach(([k, timer]) => {
+      updatedTimers![Number(k)] = {
+        ...timer,
+        isRunning: false,
+        startedAt: undefined,
+      };
+    });
+  }
+
+  return {
+    ...liveMatchState,
+    isRunning: false,
+    startedAt: undefined,
+    ...(updatedTimers ? { periodTimers: updatedTimers } : {}),
+  };
+};
+
+/**
+ * Auto-completes a fixture whose match day has passed (`fixture.date < today`) if it was
+ * left in `'Upcoming'`, `'In Progress'`, or `isLive: true`.
+ */
+export const autoCompletePastFixture = (
+  fixture: Fixture,
+  todayStr?: string
+): { fixture: Fixture; didChange: boolean } => {
+  if (!isPastFixtureDay(fixture.date, todayStr)) {
+    return { fixture, didChange: false };
+  }
+
+  const shouldAutoComplete =
+    fixture.status === 'Upcoming' ||
+    fixture.status === 'In Progress' ||
+    fixture.isLive === true;
+
+  if (!shouldAutoComplete) {
+    return { fixture, didChange: false };
+  }
+
+  const nextStatus: Fixture['status'] =
+    fixture.status === 'Upcoming' || fixture.status === 'In Progress'
+      ? 'Completed'
+      : fixture.status;
+
+  const updated: Fixture = {
+    ...fixture,
+    status: nextStatus,
+    isLive: false,
+    ...(fixture.liveMatchState
+      ? { liveMatchState: stopFixtureLiveTimers(fixture.liveMatchState) }
+      : {}),
+  };
+
+  return { fixture: updated, didChange: true };
+};
+
+/**
+ * Selects the default active fixture deterministically:
+ * 1. Explicit selection when `allowExplicitSelection` is true
+ * 2. Active live / in-progress fixture on today or future date
+ * 3. Chronologically nearest upcoming fixture (date >= today, earliest date + kickOffTime)
+ * 4. Chronologically nearest draft fixture (date >= today)
+ * 5. Fallback to the most recent past fixture
+ */
+export const selectNearestActiveFixture = (
+  fixtures: Fixture[],
+  options?: {
+    todayStr?: string;
+    preferredFixtureId?: string;
+    allowExplicitSelection?: boolean;
+  }
+): Fixture | null => {
+  if (!fixtures || fixtures.length === 0) return null;
+
+  const today = normalizeDateOnly(options?.todayStr) || getServerTodayDateString();
+  const preferred = options?.preferredFixtureId
+    ? fixtures.find((f) => f.id === options.preferredFixtureId)
+    : undefined;
+
+  if (preferred && options?.allowExplicitSelection) {
+    return preferred;
+  }
+
+  const compareAsc = (a: Fixture, b: Fixture): number => {
+    const dA = normalizeDateOnly(a.date) || '9999-12-31';
+    const dB = normalizeDateOnly(b.date) || '9999-12-31';
+    if (dA !== dB) return dA.localeCompare(dB);
+    const kA = (a.kickOffTime || '23:59').trim();
+    const kB = (b.kickOffTime || '23:59').trim();
+    if (kA !== kB) return kA.localeCompare(kB);
+    return (a.id || '').localeCompare(b.id || '');
+  };
+
+  const compareDesc = (a: Fixture, b: Fixture): number => {
+    const dA = normalizeDateOnly(a.date) || '';
+    const dB = normalizeDateOnly(b.date) || '';
+    if (dA !== dB) return dB.localeCompare(dA);
+    const kA = (a.kickOffTime || '00:00').trim();
+    const kB = (b.kickOffTime || '00:00').trim();
+    if (kA !== kB) return kB.localeCompare(kA);
+    return (a.id || '').localeCompare(b.id || '');
+  };
+
+  const nonPast = fixtures.filter((f) => !isPastFixtureDay(f.date, today));
+
+  const liveMatches = nonPast
+    .filter((f) => f.status === 'In Progress' || f.isLive === true)
+    .sort(compareAsc);
+  if (liveMatches.length > 0) {
+    if (preferred && liveMatches.some((f) => f.id === preferred.id)) {
+      return preferred;
+    }
+    return liveMatches[0];
+  }
+
+  const upcomingMatches = nonPast.filter((f) => f.status === 'Upcoming').sort(compareAsc);
+  if (upcomingMatches.length > 0) {
+    return upcomingMatches[0];
+  }
+
+  const draftMatches = nonPast.filter((f) => f.status === 'Draft').sort(compareAsc);
+  if (draftMatches.length > 0) {
+    return draftMatches[0];
+  }
+
+  if (preferred) {
+    return preferred;
+  }
+
+  return [...fixtures].sort(compareDesc)[0] || null;
+};

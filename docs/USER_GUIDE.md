@@ -179,6 +179,8 @@ Plan your season fixtures from the **Fixtures** page:
 2. Fill in the **Opponent**, **Venue** (Home / Away / Neutral), **Date**, and **Kick-off Time**.
 3. Optionally add pitch directions, venue postcode, and meet time.
 
+> **Automatic Next-Game Focus & Past-Day Completion:** When you open SubShuffle or switch teams, it automatically selects any live match taking place today or your **nearest upcoming fixture** (by date and kick-off time). Any older `Upcoming` or `In Progress` fixtures whose match day has passed are automatically marked **Completed** with timers stopped so stale games never stay active.
+
 #### Fixture-Specific Overrides (Friendlies, Tournaments & Cup Halves)
 Grassroots teams often play different formats across competitions (for example, 4 quarters for Saturday league matches, 2 halves for Sunday cup ties, or a single continuous clock for tournaments and festival matches). By tapping **Edit Fixture** (✏️), you can override:
 - **Squad Cap & Pitch Size:** Tailor team sheet limits (e.g., 5v5 festival or 9v9 cup tie).

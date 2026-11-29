@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Automatic Past-Day Fixture Completion & Nearest Upcoming Active Fixture Selection** ([#46](https://github.com/rossdevereux/subshuffle/issues/46)):
+  - Added [`autoCompletePastFixture`](server/src/services/rotationService.ts) and [`StorageManager.autoCompletePastFixtures`](server/src/db/storage.ts) (wired into `GET /api/fixtures` and `GET /api/fixtures/:id` in [`api.ts`](server/src/routes/api.ts)) to automatically mark past-day fixtures (`date < today`) left as `Upcoming`, `In Progress`, or `isLive: true` as `Completed`, stop running `liveMatchState` period timers, and idempotently credit minutes without double-counting while leaving same-day fixtures active.
+  - Added deterministic [`selectNearestActiveFixture`](packages/shared/src/fixtureSelection.ts) and `autoCompletePastFixturesList` helpers across [`@subshuffle/shared`](packages/shared/src/index.ts), [`fixtureUtils.ts`](client/src/utils/fixtureUtils.ts), [`MatchdayContext.tsx`](client/src/context/MatchdayContext.tsx), and [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx) so Web and Mobile always default to today's live match or the chronologically nearest upcoming fixture (earliest `date` and `kickOffTime`) instead of sticking on past games or picking the furthest future fixture.
+  - Added automated unit and API integration tests in [`fixtureLifecycle.test.ts`](server/src/tests/fixtureLifecycle.test.ts).
+
 ## [1.13.0] - 2026-11-29
 
 ### Added

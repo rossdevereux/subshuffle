@@ -21,6 +21,7 @@ import {
   PaymentRecord,
   StripeEventRecord,
 } from '../types.js';
+import { autoCompletePastFixture } from '../services/rotationService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1148,6 +1149,33 @@ export class StorageManager {
     }
     const fixtures = await this.getFixtures();
     return fixtures.find((f) => f.id === id) || null;
+  }
+
+  /**
+   * Auto-completes any past-day fixtures (date < today) that are still 'Upcoming',
+   * 'In Progress', or `isLive: true`, persisting updates and idempotently crediting
+   * player minutes without double-counting.
+   */
+  async autoCompletePastFixtures(
+    fixtures: Fixture[],
+    todayStr?: string
+  ): Promise<Fixture[]> {
+    const result: Fixture[] = [];
+    for (const fixture of fixtures) {
+      const { fixture: updated, didChange } = autoCompletePastFixture(fixture, todayStr);
+      if (didChange) {
+        if (updated.status === 'Completed' || updated.status === 'Played') {
+          const applied = await this.applyFixtureMinutes(updated);
+          result.push(applied.fixture);
+        } else {
+          const saved = await this.saveFixture(updated);
+          result.push(saved);
+        }
+      } else {
+        result.push(fixture);
+      }
+    }
+    return result;
   }
 
   async saveFixture(fixture: Fixture): Promise<Fixture> {

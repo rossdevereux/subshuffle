@@ -19,6 +19,8 @@ import {
   BUILT_IN_FORMATIONS,
   formatWhatsAppMatchSummary,
   getFixturePotmIds,
+  autoCompletePastFixturesList,
+  selectNearestActiveFixture,
 } from '@subshuffle/shared';
 import {
   triggerTouchlineHaptic,
@@ -370,7 +372,9 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
   const activeFixture = useMemo(
     () =>
       normalizeFixture(
-        fixtures.find((f) => f.id === activeFixtureId) || fixtures[0] || FALLBACK_FIXTURE,
+        fixtures.find((f) => f.id === activeFixtureId) ||
+          selectNearestActiveFixture(fixtures) ||
+          FALLBACK_FIXTURE,
         activeTeam.id
       ),
     [fixtures, activeFixtureId, activeTeam.id]
@@ -483,17 +487,17 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
           const loadedFixtures: Fixture[] = Array.isArray(rawFixtures)
             ? rawFixtures.map((f) => normalizeFixture(f, team.id))
             : [];
-          const sortedFixtures = [...loadedFixtures].sort((a, b) =>
+          const { fixtures: reconciledFixtures } = autoCompletePastFixturesList(loadedFixtures);
+          const sortedFixtures = [...reconciledFixtures].sort((a, b) =>
             (a.date || '').localeCompare(b.date || '')
           );
           normalizedFixtures = sortedFixtures;
           setFixtures(sortedFixtures);
 
-          const chosenFixture =
-            sortedFixtures.find((f) => f.id === preferredFixtureId) ||
-            sortedFixtures.find((f) => f.status === 'In Progress' || f.isLive) ||
-            sortedFixtures.find((f) => f.status === 'Upcoming') ||
-            sortedFixtures[sortedFixtures.length - 1];
+          const chosenFixture = selectNearestActiveFixture(sortedFixtures, {
+            preferredFixtureId,
+            allowExplicitSelection: false,
+          });
 
           if (chosenFixture) {
             setActiveFixtureIdState(chosenFixture.id);
@@ -1222,8 +1226,11 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
     async (fixtureId: string) => {
       const remaining = fixtures.filter((f) => f.id !== fixtureId);
       setFixtures(remaining);
-      if (activeFixtureId === fixtureId && remaining[0]) {
-        setActiveFixtureIdState(remaining[0].id);
+      if (activeFixtureId === fixtureId) {
+        const nextActive = selectNearestActiveFixture(remaining);
+        if (nextActive) {
+          setActiveFixtureIdState(nextActive.id);
+        }
       }
       if (!currentUser || fixtureId.startsWith('demo-')) return;
       await authFetch(`/api/fixtures/${encodeURIComponent(fixtureId)}`, { method: 'DELETE' });
