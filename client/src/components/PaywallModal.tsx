@@ -89,7 +89,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ isOpen, onClose }) =
           }).catch(() => {});
           await refreshSubscription();
           onClose();
-        } else {
+        } else if (data.url && /^https?:\/\//i.test(data.url)) {
           // Redirect to live Stripe Checkout page
           window.location.href = data.url;
         }
@@ -127,7 +127,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ isOpen, onClose }) =
       });
 
       const data = await res.json();
-      if (data.url) {
+      if (data.url && (/^https?:\/\//i.test(data.url) || data.url.startsWith('/'))) {
         window.location.href = data.url;
       }
     } catch (err: any) {

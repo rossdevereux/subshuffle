@@ -40,17 +40,91 @@ const router = Router();
 // Apply optionalAuth to all routes so req.user is populated if token is present
 router.use(optionalAuth);
 
+function getVerifiedUserEmail(req: AuthenticatedRequest): string | undefined {
+  return req.user?.emailVerified !== false ? req.user?.email : undefined;
+}
+
+function isTeamOwnerUser(team: Team, userId?: string, verifiedEmail?: string): boolean {
+  if (!userId) return false;
+  if (team.ownerId === userId) return true;
+  if (
+    verifiedEmail &&
+    team.ownerEmail &&
+    team.ownerEmail.trim().toLowerCase() === verifiedEmail.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function requireAuthInProduction(req: AuthenticatedRequest, res: Response): boolean {
+  if (process.env.NODE_ENV === 'production' && !req.user?.uid) {
+    res.status(401).json({ error: 'Authentication required' });
+    return false;
+  }
+  return true;
+}
+
+async function authorizeTeamAccess(
+  req: AuthenticatedRequest,
+  res: Response,
+  teamId: string,
+  opts?: { requireOwner?: boolean; errorMsg?: string }
+): Promise<Team | null> {
+  if (!requireAuthInProduction(req, res)) return null;
+  const team = await storage.getTeamById(teamId);
+  if (!team) {
+    res.status(404).json({ error: 'Team not found' });
+    return null;
+  }
+
+  const userId = req.user?.uid;
+  const verifiedEmail = getVerifiedUserEmail(req);
+  if (userId) {
+    if (opts?.requireOwner) {
+      if (!isTeamOwnerUser(team, userId, verifiedEmail)) {
+        res.status(403).json({
+          error: opts.errorMsg || 'Only the team owner can perform this action',
+        });
+        return null;
+      }
+    } else if (!storage.hasTeamAccess(team, userId, verifiedEmail)) {
+      res.status(403).json({
+        error: opts?.errorMsg || 'Access denied to this team',
+      });
+      return null;
+    }
+  }
+  return team;
+}
+
+export function validateSafeMapsUrl(rawUrl: unknown): { valid: boolean; value?: string } {
+  if (rawUrl === undefined || rawUrl === null || String(rawUrl).trim() === '') {
+    return { valid: true, value: undefined };
+  }
+  try {
+    const parsed = new URL(String(rawUrl).trim());
+    if (parsed.protocol === 'https:') {
+      return { valid: true, value: parsed.toString() };
+    }
+  } catch {
+    // Malformed URL
+  }
+  return { valid: false };
+}
+
 // ================= Teams Endpoints (Multi-Team & User Isolation) =================
 
 // GET /api/teams (Returns teams owned by or shared with logged-in user)
 router.get('/teams', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId && userEmail) {
-      await storage.claimPendingInvites(userId, userEmail);
+    const verifiedEmail = getVerifiedUserEmail(req);
+    if (userId && verifiedEmail) {
+      await storage.claimPendingInvites(userId, verifiedEmail);
     }
-    const teams = await storage.getTeams(userId, userEmail);
+    const teams = await storage.getTeams(userId, verifiedEmail);
     res.json(teams);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to fetch teams', details: err.message });
@@ -60,13 +134,14 @@ router.get('/teams', async (req: AuthenticatedRequest, res: Response) => {
 // POST /api/teams (Create a new team)
 router.post('/teams', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const body = req.body as Partial<Team>;
     if (!body.name) {
       return res.status(400).json({ error: 'Team name is required' });
     }
 
     const userId = req.user?.uid || 'dev-user-123';
-    const userEmail = req.user?.email || 'coach@therovers.local';
+    const userEmail = getVerifiedUserEmail(req) || req.user?.email || 'coach@therovers.local';
 
     const newTeam: Team = {
       id: body.id || `team_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -102,15 +177,8 @@ router.post('/teams', requireActiveSubscription, async (req: AuthenticatedReques
 router.get('/teams/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
-    const team = await storage.getTeamById(id);
-    if (!team) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId && !storage.hasTeamAccess(team, userId, userEmail)) {
-      return res.status(403).json({ error: 'Access denied to this team' });
-    }
+    const team = await authorizeTeamAccess(req, res, id);
+    if (!team) return;
     res.json(team);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to fetch team', details: err.message });
@@ -123,16 +191,10 @@ router.get('/teams/:id/dashboard-summary', async (req: AuthenticatedRequest, res
     const id = req.params.id as string;
     const season = req.query.season as string | undefined;
 
-    const team = await storage.getTeamById(id);
-    if (!team) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
-
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId && !storage.hasTeamAccess(team, userId, userEmail)) {
-      return res.status(403).json({ error: 'Access denied: not an authorized coach for this team' });
-    }
+    const team = await authorizeTeamAccess(req, res, id, {
+      errorMsg: 'Access denied: not an authorized coach for this team',
+    });
+    if (!team) return;
 
     // Check cached summary
     const cached = storage.getCachedSeasonSummary(id, season);
@@ -153,21 +215,23 @@ router.get('/teams/:id/dashboard-summary', async (req: AuthenticatedRequest, res
 router.put('/teams/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
-    const existing = await storage.getTeamById(id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
+    const existing = await authorizeTeamAccess(req, res, id, {
+      errorMsg: 'Access denied: You do not have permission to edit this team',
+    });
+    if (!existing) return;
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId && !storage.hasTeamAccess(existing, userId, userEmail)) {
-      return res.status(403).json({ error: 'Access denied: You do not have permission to edit this team' });
-    }
-
+    const body = req.body as Partial<Team>;
     const updated: Team = {
       ...existing,
-      ...req.body,
+      ...(typeof body.name === 'string' && body.name.trim() ? { name: body.name.trim() } : {}),
+      ...(typeof body.ageGroup === 'string' ? { ageGroup: body.ageGroup.trim() } : {}),
+      ...(body.settings && typeof body.settings === 'object' ? { settings: body.settings } : {}),
       id,
+      ownerId: existing.ownerId,
+      ownerEmail: existing.ownerEmail,
+      sharedWith: existing.sharedWith,
+      sharedMembers: existing.sharedMembers,
+      pendingInvites: existing.pendingInvites,
       updatedAt: new Date().toISOString(),
     };
 
@@ -182,21 +246,11 @@ router.put('/teams/:id', async (req: AuthenticatedRequest, res: Response) => {
 router.delete('/teams/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
-    const existing = await storage.getTeamById(id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
-
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (
-      userId &&
-      userId !== 'dev-user-123' &&
-      existing.ownerId !== userId &&
-      (!userEmail || existing.ownerEmail?.toLowerCase() !== userEmail.toLowerCase())
-    ) {
-      return res.status(403).json({ error: 'Only the team owner can delete this team' });
-    }
+    const existing = await authorizeTeamAccess(req, res, id, {
+      requireOwner: true,
+      errorMsg: 'Only the team owner can delete this team',
+    });
+    if (!existing) return;
 
     const deleted = await storage.deleteTeam(id);
     if (!deleted) {
@@ -212,16 +266,10 @@ router.delete('/teams/:id', async (req: AuthenticatedRequest, res: Response) => 
 router.post('/teams/:id/share', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
-    const existing = await storage.getTeamById(id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
-
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId && !storage.hasTeamAccess(existing, userId, userEmail)) {
-      return res.status(403).json({ error: 'Access denied: You do not have permission to share this team' });
-    }
+    const existing = await authorizeTeamAccess(req, res, id, {
+      errorMsg: 'Access denied: You do not have permission to share this team',
+    });
+    if (!existing) return;
 
     const { email, role } = req.body;
     if (!email || typeof email !== 'string' || !email.trim()) {
@@ -276,16 +324,10 @@ router.delete('/teams/:id/share/:memberIdOrEmail', async (req: AuthenticatedRequ
   try {
     const id = req.params.id as string;
     const memberIdOrEmail = req.params.memberIdOrEmail as string;
-    const existing = await storage.getTeamById(id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
-
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId && !storage.hasTeamAccess(existing, userId, userEmail)) {
-      return res.status(403).json({ error: 'Access denied: You do not have permission to modify team sharing' });
-    }
+    const existing = await authorizeTeamAccess(req, res, id, {
+      errorMsg: 'Access denied: You do not have permission to modify team sharing',
+    });
+    if (!existing) return;
 
     const updated = await storage.unshareTeam(id, memberIdOrEmail);
     if (!updated) {
@@ -305,16 +347,10 @@ router.delete('/teams/:id/share/:memberIdOrEmail', async (req: AuthenticatedRequ
 router.post('/teams/:id/seasons', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id as string;
-    const existing = await storage.getTeamById(id);
-    if (!existing) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
-
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId && !storage.hasTeamAccess(existing, userId, userEmail)) {
-      return res.status(403).json({ error: 'Access denied: Cannot add season to this team' });
-    }
+    const existing = await authorizeTeamAccess(req, res, id, {
+      errorMsg: 'Access denied: Cannot add season to this team',
+    });
+    if (!existing) return;
 
     const { season } = req.body;
     if (!season || typeof season !== 'string' || !season.trim()) {
@@ -342,13 +378,13 @@ router.get('/formations', (req: Request, res: Response) => {
 });
 
 // POST /api/teams/:id/formations (Create custom formation for a team)
-router.post('/teams/:id/formations', async (req: Request, res: Response) => {
+router.post('/teams/:id/formations', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const teamId = req.params.id as string;
-    const team = await storage.getTeamById(teamId);
-    if (!team) {
-      return res.status(404).json({ error: 'Team not found' });
-    }
+    const team = await authorizeTeamAccess(req, res, teamId, {
+      errorMsg: 'Access denied: Cannot add formations to this team',
+    });
+    if (!team) return;
 
     const formationData = req.body as Partial<Formation>;
     if (!formationData.name || !formationData.slots || formationData.slots.length === 0) {
@@ -395,21 +431,25 @@ const resolvePlayerPositionsAndPercentages = (
 // GET /api/players?teamId=...
 router.get('/players', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const teamId = req.query.teamId as string | undefined;
     const userId = req.user?.uid;
-    const userEmail = req.user?.email;
+    const verifiedEmail = getVerifiedUserEmail(req);
 
     if (teamId) {
       const team = await storage.getTeamById(teamId);
-      if (team && userId && !storage.hasTeamAccess(team, userId, userEmail)) {
+      if (team && userId && !storage.hasTeamAccess(team, userId, verifiedEmail)) {
         return res.status(403).json({ error: 'Access denied to team players' });
+      }
+      if (userId && !team) {
+        return res.status(404).json({ error: 'Team not found' });
       }
       const players = await storage.getPlayers(teamId);
       return res.json(players.filter((p) => p.teamId === teamId));
     }
 
     // If no teamId, return only players belonging to user-accessible teams
-    const accessibleTeams = await storage.getTeams(userId, userEmail);
+    const accessibleTeams = await storage.getTeams(userId, verifiedEmail);
     const accessibleTeamIds = new Set(accessibleTeams.map((t) => t.id));
     const allPlayers = await storage.getPlayers();
     const filteredPlayers = allPlayers.filter((p) => p.teamId && accessibleTeamIds.has(p.teamId));
@@ -422,6 +462,7 @@ router.get('/players', async (req: AuthenticatedRequest, res: Response) => {
 // POST /api/players
 router.post('/players', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const body = req.body as Partial<Player>;
     if (!body.name || !body.name.trim()) {
       return res.status(400).json({ error: 'Player name is required' });
@@ -430,14 +471,10 @@ router.post('/players', requireActiveSubscription, async (req: AuthenticatedRequ
       return res.status(400).json({ error: 'teamId is required' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId) {
-      const team = await storage.getTeamById(body.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: Cannot add players to this team' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, body.teamId.trim(), {
+      errorMsg: 'Access denied: Cannot add players to this team',
+    });
+    if (!authorizedTeam) return;
 
     const resolvedPositions = resolvePlayerPositionsAndPercentages(
       body.preferredPositions,
@@ -473,24 +510,29 @@ router.post('/players', requireActiveSubscription, async (req: AuthenticatedRequ
 // POST /api/players/bulk (Bulk import players)
 router.post('/players/bulk', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const { players: rawPlayers, teamId } = req.body as { players: Partial<Player>[]; teamId?: string };
     if (!Array.isArray(rawPlayers) || rawPlayers.length === 0) {
       return res.status(400).json({ error: 'Array of players is required' });
     }
 
-    const resolvedTeamId = teamId || rawPlayers[0]?.teamId;
+    const resolvedTeamId = (teamId || rawPlayers[0]?.teamId || '').trim();
     if (!resolvedTeamId) {
       return res.status(400).json({ error: 'teamId is required for all players' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId) {
-      const team = await storage.getTeamById(resolvedTeamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: Cannot add players to this team' });
-      }
+    // Prevent bulk cross-tenant injection via mismatched per-item teamId values
+    const hasMismatchedTeamId = rawPlayers.some(
+      (item) => item.teamId && item.teamId.trim() !== resolvedTeamId
+    );
+    if (hasMismatchedTeamId) {
+      return res.status(403).json({ error: 'All bulk imported players must belong to the authorized teamId' });
     }
+
+    const authorizedTeam = await authorizeTeamAccess(req, res, resolvedTeamId, {
+      errorMsg: 'Access denied: Cannot add players to this team',
+    });
+    if (!authorizedTeam) return;
 
     const createdPlayers: Player[] = rawPlayers.map((body) => {
       const resolvedPositions = resolvePlayerPositionsAndPercentages(
@@ -501,7 +543,7 @@ router.post('/players/bulk', requireActiveSubscription, async (req: Authenticate
       );
       return {
         id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        teamId: (body.teamId || resolvedTeamId).trim(),
+        teamId: resolvedTeamId,
         name: (body.name || 'Unnamed Player').trim(),
         squadNumber: body.squadNumber,
         preferredPositions: resolvedPositions.preferredPositions,
@@ -531,19 +573,16 @@ router.post('/players/bulk', requireActiveSubscription, async (req: Authenticate
 // GET /api/players/:id
 router.get('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const player = await storage.getPlayerById(id);
     if (!player) {
       return res.status(404).json({ error: 'Player not found' });
     }
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (player.teamId && userId) {
-      const team = await storage.getTeamById(player.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied to this player' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, player.teamId, {
+      errorMsg: 'Access denied to this player',
+    });
+    if (!authorizedTeam) return;
     res.json(player);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to fetch player', details: err.message });
@@ -553,20 +592,17 @@ router.get('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
 // PUT /api/players/:id
 router.put('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const existing = await storage.getPlayerById(id);
     if (!existing) {
       return res.status(404).json({ error: 'Player not found' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (existing.teamId && userId) {
-      const team = await storage.getTeamById(existing.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: Cannot modify player on this team' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot modify player on this team',
+    });
+    if (!authorizedTeam) return;
 
     const body = req.body as Partial<Player>;
     const hasIncomingPercentages = Object.prototype.hasOwnProperty.call(body, 'positionPercentages');
@@ -576,8 +612,23 @@ router.put('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
 
     const updated: Player = {
       ...existing,
-      ...body,
+      ...(typeof body.name === 'string' && body.name.trim() ? { name: body.name.trim() } : {}),
+      ...(body.squadNumber !== undefined ? { squadNumber: body.squadNumber } : {}),
+      ...(Array.isArray(body.preferredPositions) ? { preferredPositions: body.preferredPositions } : {}),
+      ...(Array.isArray(body.specificPositions) ? { specificPositions: body.specificPositions } : {}),
+      ...(body.isFixedPosition !== undefined ? { isFixedPosition: Boolean(body.isFixedPosition) } : {}),
+      ...(body.fixedPosition !== undefined ? { fixedPosition: body.fixedPosition } : {}),
+      ...(Array.isArray(body.unavailableDates) ? { unavailableDates: body.unavailableDates } : {}),
+      ...(body.signOnDate !== undefined ? { signOnDate: body.signOnDate } : {}),
+      ...(body.leaveDate !== undefined ? { leaveDate: body.leaveDate } : {}),
+      ...(typeof body.matchesPlayed === 'number' ? { matchesPlayed: body.matchesPlayed } : {}),
+      ...(typeof body.totalMinutesPlayed === 'number' ? { totalMinutesPlayed: body.totalMinutesPlayed } : {}),
+      ...(typeof body.captainCount === 'number' ? { captainCount: body.captainCount } : {}),
+      ...(typeof body.playerOfTheMatchCount === 'number'
+        ? { playerOfTheMatchCount: body.playerOfTheMatchCount }
+        : {}),
       id,
+      teamId: existing.teamId,
     };
 
     if (shouldResolvePercentages) {
@@ -603,20 +654,17 @@ router.put('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
 // DELETE /api/players/:id
 router.delete('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const existing = await storage.getPlayerById(id);
     if (!existing) {
       return res.status(404).json({ error: 'Player not found' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (existing.teamId && userId) {
-      const team = await storage.getTeamById(existing.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: Cannot delete player from this team' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot delete player from this team',
+    });
+    if (!authorizedTeam) return;
 
     const deleted = await storage.deletePlayer(id);
     if (!deleted) {
@@ -633,14 +681,18 @@ router.delete('/players/:id', async (req: AuthenticatedRequest, res: Response) =
 // GET /api/fixtures?teamId=...
 router.get('/fixtures', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const teamId = req.query.teamId as string | undefined;
     const userId = req.user?.uid;
-    const userEmail = req.user?.email;
+    const verifiedEmail = getVerifiedUserEmail(req);
 
     if (teamId) {
       const team = await storage.getTeamById(teamId);
-      if (team && userId && !storage.hasTeamAccess(team, userId, userEmail)) {
+      if (team && userId && !storage.hasTeamAccess(team, userId, verifiedEmail)) {
         return res.status(403).json({ error: 'Access denied to team fixtures' });
+      }
+      if (userId && !team) {
+        return res.status(404).json({ error: 'Team not found' });
       }
       const fixtures = await storage.getFixtures(teamId);
       const teamFixtures = fixtures.filter((f) => f.teamId === teamId);
@@ -649,7 +701,7 @@ router.get('/fixtures', async (req: AuthenticatedRequest, res: Response) => {
     }
 
     // If no teamId, return only fixtures belonging to user-accessible teams
-    const accessibleTeams = await storage.getTeams(userId, userEmail);
+    const accessibleTeams = await storage.getTeams(userId, verifiedEmail);
     const accessibleTeamIds = new Set(accessibleTeams.map((t) => t.id));
     const allFixtures = await storage.getFixtures();
     const filteredFixtures = allFixtures.filter((f) => f.teamId && accessibleTeamIds.has(f.teamId));
@@ -663,19 +715,16 @@ router.get('/fixtures', async (req: AuthenticatedRequest, res: Response) => {
 // GET /api/fixtures/:id
 router.get('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (fixture.teamId && userId) {
-      const team = await storage.getTeamById(fixture.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied to this fixture' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied to this fixture',
+    });
+    if (!authorizedTeam) return;
     const [reconciled] = await storage.autoCompletePastFixtures([fixture]);
     res.json(reconciled || fixture);
   } catch (err: any) {
@@ -686,6 +735,7 @@ router.get('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => 
 // POST /api/fixtures
 router.post('/fixtures', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const body = req.body as Partial<Fixture>;
     if (!body.opponent || !body.opponent.trim() || !body.date) {
       return res.status(400).json({ error: 'Opponent and date are required' });
@@ -694,18 +744,19 @@ router.post('/fixtures', requireActiveSubscription, async (req: AuthenticatedReq
       return res.status(400).json({ error: 'teamId is required' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (userId) {
-      const team = await storage.getTeamById(body.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: Cannot add fixtures to this team' });
-      }
+    const authorizedTeam = await authorizeTeamAccess(req, res, body.teamId.trim(), {
+      errorMsg: 'Access denied: Cannot add fixtures to this team',
+    });
+    if (!authorizedTeam) return;
+
+    const mapsUrlCheck = validateSafeMapsUrl(body.mapsUrl);
+    if (!mapsUrlCheck.valid) {
+      return res.status(400).json({ error: 'Invalid mapsUrl. Only https:// URLs are permitted.' });
     }
 
     const groundAddress = body.groundAddress?.trim();
     const mapsUrl =
-      body.mapsUrl ||
+      mapsUrlCheck.value ||
       (groundAddress
         ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(groundAddress)}`
         : undefined);
@@ -757,24 +808,26 @@ router.post('/fixtures', requireActiveSubscription, async (req: AuthenticatedReq
 // PUT /api/fixtures/:id
 router.put('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const existing = await storage.getFixtureById(id);
     if (!existing) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (existing.teamId && userId) {
-      const team = await storage.getTeamById(existing.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: Cannot modify fixture on this team' });
-      }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot modify fixture on this team',
+    });
+    if (!authorizedTeam) return;
+
+    const mapsUrlCheck = validateSafeMapsUrl(req.body.mapsUrl);
+    if (!mapsUrlCheck.valid) {
+      return res.status(400).json({ error: 'Invalid mapsUrl. Only https:// URLs are permitted.' });
     }
 
     const groundAddress = req.body.groundAddress !== undefined ? req.body.groundAddress?.trim() : existing.groundAddress;
     const mapsUrl =
-      req.body.mapsUrl ||
+      mapsUrlCheck.value ||
       (groundAddress
         ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(groundAddress)}`
         : existing.mapsUrl);
@@ -826,9 +879,23 @@ router.put('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => 
         ? (req.body.midPeriodSubIntervalMinutes ? Number(req.body.midPeriodSubIntervalMinutes) : undefined)
         : existing.midPeriodSubIntervalMinutes;
 
+    const body = req.body as Partial<Fixture>;
     const updated: Fixture = {
       ...existing,
-      ...req.body,
+      ...(typeof body.season === 'string' ? { season: body.season } : {}),
+      ...(typeof body.date === 'string' ? { date: body.date } : {}),
+      ...(typeof body.kickOffTime === 'string' ? { kickOffTime: body.kickOffTime } : {}),
+      ...(body.meetTime !== undefined ? { meetTime: body.meetTime || undefined } : {}),
+      ...(body.captainId !== undefined ? { captainId: body.captainId || undefined } : {}),
+      ...(body.playerOfTheMatchId !== undefined ? { playerOfTheMatchId: body.playerOfTheMatchId || undefined } : {}),
+      ...(Array.isArray(body.playerOfTheMatchIds) ? { playerOfTheMatchIds: body.playerOfTheMatchIds } : {}),
+      ...(typeof body.opponent === 'string' && body.opponent.trim() ? { opponent: body.opponent.trim() } : {}),
+      ...(body.venue === 'Home' || body.venue === 'Away' || body.venue === 'Neutral' ? { venue: body.venue } : {}),
+      ...(body.status !== undefined ? { status: body.status } : {}),
+      ...(typeof body.homeScore === 'number' ? { homeScore: body.homeScore } : {}),
+      ...(typeof body.awayScore === 'number' ? { awayScore: body.awayScore } : {}),
+      ...(Array.isArray(body.scorers) ? { scorers: body.scorers } : {}),
+      ...(body.isLive !== undefined ? { isLive: Boolean(body.isLive) } : {}),
       matchdaySquadCap,
       pitchPlayerCount,
       matchPeriodCount,
@@ -841,6 +908,7 @@ router.put('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => 
       groundAddress: groundAddress || undefined,
       mapsUrl: mapsUrl || undefined,
       id,
+      teamId: existing.teamId,
     };
 
     let saved = await storage.saveFixture(updated);
@@ -855,14 +923,20 @@ router.put('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => 
 });
 
 // PUT /api/fixtures/:id/fixed-positions (Lock/unlock players in position all match)
-router.put('/fixtures/:id/fixed-positions', async (req: Request, res: Response) => {
+router.put('/fixtures/:id/fixed-positions', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const { fixedPlayerPositions } = req.body as { fixedPlayerPositions?: Record<string, string> };
     const existing = await storage.getFixtureById(id);
     if (!existing) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot modify fixture fixed positions',
+    });
+    if (!authorizedTeam) return;
+
     existing.fixedPlayerPositions = fixedPlayerPositions;
     if (existing.matchSquad) {
       existing.matchSquad.fixedPlayerPositions = fixedPlayerPositions;
@@ -875,14 +949,20 @@ router.put('/fixtures/:id/fixed-positions', async (req: Request, res: Response) 
 });
 
 // PUT /api/fixtures/:id/captain
-router.put('/fixtures/:id/captain', async (req: Request, res: Response) => {
+router.put('/fixtures/:id/captain', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const { captainId } = req.body as { captainId?: string };
     const existing = await storage.getFixtureById(id);
     if (!existing) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot modify fixture captain',
+    });
+    if (!authorizedTeam) return;
+
     existing.captainId = captainId;
     const saved = await storage.saveFixture(existing);
     res.json(saved);
@@ -892,8 +972,9 @@ router.put('/fixtures/:id/captain', async (req: Request, res: Response) => {
 });
 
 // PUT /api/fixtures/:id/player-of-the-match
-router.put('/fixtures/:id/player-of-the-match', async (req: Request, res: Response) => {
+router.put('/fixtures/:id/player-of-the-match', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const { playerOfTheMatchId, playerOfTheMatchIds } = req.body as {
       playerOfTheMatchId?: string;
@@ -903,6 +984,11 @@ router.put('/fixtures/:id/player-of-the-match', async (req: Request, res: Respon
     if (!existing) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot modify player of the match',
+    });
+    if (!authorizedTeam) return;
+
     const normalizedPotmIds = Array.isArray(playerOfTheMatchIds)
       ? Array.from(new Set(playerOfTheMatchIds.map((pid) => String(pid).trim()).filter(Boolean)))
       : playerOfTheMatchId
@@ -920,20 +1006,17 @@ router.put('/fixtures/:id/player-of-the-match', async (req: Request, res: Respon
 // DELETE /api/fixtures/:id
 router.delete('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const existing = await storage.getFixtureById(id);
     if (!existing) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (existing.teamId && userId) {
-      const team = await storage.getTeamById(existing.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: Cannot delete fixture on this team' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot delete fixture on this team',
+    });
+    if (!authorizedTeam) return;
 
     const deleted = await storage.deleteFixture(id);
     if (!deleted) {
@@ -948,6 +1031,7 @@ router.delete('/fixtures/:id', async (req: AuthenticatedRequest, res: Response) 
 // PUT /api/fixtures/:id/squad (Manual overrides and lineup updates)
 router.put('/fixtures/:id/squad', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const matchSquad = req.body as MatchSquad;
     if (!matchSquad || !matchSquad.lineupsByPeriod) {
@@ -958,6 +1042,10 @@ router.put('/fixtures/:id/squad', requireActiveSubscription, async (req: Authent
     if (!existingFixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existingFixture.teamId, {
+      errorMsg: 'Access denied: Cannot modify fixture squad',
+    });
+    if (!authorizedTeam) return;
 
     const players = await storage.getPlayers(existingFixture.teamId);
     const settings = await storage.getSettings(existingFixture.teamId);
@@ -982,11 +1070,16 @@ router.put('/fixtures/:id/squad', requireActiveSubscription, async (req: Authent
 // POST /api/fixtures/:id/auto-rotate
 router.post('/fixtures/:id/auto-rotate', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied: Cannot generate rotation for this fixture',
+    });
+    if (!authorizedTeam) return;
 
     // Get players for this fixture's team
     const players = await storage.getPlayers(fixture.teamId);
@@ -1009,18 +1102,17 @@ router.post('/fixtures/:id/auto-rotate', requireActiveSubscription, async (req: 
 // POST /api/fixtures/:id/early-departure (Dynamic Sub Rebalancer for mid-match injury / departure)
 router.post('/fixtures/:id/early-departure', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    const team = await storage.getTeamById(fixture.teamId);
-    if (team && userId && !storage.hasTeamAccess(team, userId, userEmail)) {
-      return res.status(403).json({ error: 'Access denied: Cannot modify fixture for this team' });
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied: Cannot modify fixture for this team',
+    });
+    if (!authorizedTeam) return;
 
     if (!fixture.matchSquad) {
       return res.status(400).json({ error: 'Match squad has not been generated for this fixture yet' });
@@ -1147,13 +1239,18 @@ router.post('/fixtures/:id/early-departure', requireActiveSubscription, async (r
 });
 
 // GET /api/fixtures/:id/stats
-router.get('/fixtures/:id/stats', async (req: Request, res: Response) => {
+router.get('/fixtures/:id/stats', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied to fixture stats',
+    });
+    if (!authorizedTeam) return;
     if (!fixture.matchSquad) {
       return res.status(400).json({ error: 'Match squad has not been generated for this fixture yet' });
     }
@@ -1177,13 +1274,23 @@ router.get('/fixtures/:id/stats', async (req: Request, res: Response) => {
 });
 
 // PUT /api/fixtures/:id/post-match (Record actual in-game time or default 100% full credit)
-router.put('/fixtures/:id/post-match', async (req: Request, res: Response) => {
+router.put('/fixtures/:id/post-match', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const recording = req.body as PostMatchRecording;
     if (!recording || !recording.trackingMode) {
       return res.status(400).json({ error: 'Invalid post-match recording payload. trackingMode required.' });
     }
+
+    const existing = await storage.getFixtureById(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Fixture not found' });
+    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot save post-match recording for this team',
+    });
+    if (!authorizedTeam) return;
 
     const updated = await storage.updatePostMatchRecording(id, recording);
     if (!updated) {
@@ -1203,21 +1310,17 @@ router.put('/fixtures/:id/post-match', async (req: Request, res: Response) => {
 // PUT /api/fixtures/:id/score (Record final score and goal scorers or live-match updates)
 router.put('/fixtures/:id/score', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
 
-    // Permission check: ensure user has team access if fixture belongs to a team and token is provided
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (fixture.teamId && userId) {
-      const team = await storage.getTeamById(fixture.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: only authorised coaches or organisers can record match scores' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied: only authorised coaches or organisers can record match scores',
+    });
+    if (!authorizedTeam) return;
 
     const { homeScore, awayScore, scorers, status, isLive } = req.body as {
       homeScore: number;
@@ -1318,20 +1421,17 @@ router.put('/fixtures/:id/score', async (req: AuthenticatedRequest, res: Respons
 // PUT /api/fixtures/:id/live-state (Persist live match timer, period timestamps, substitutions, and running state)
 router.put('/fixtures/:id/live-state', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
 
-    const userId = req.user?.uid;
-    const userEmail = req.user?.email;
-    if (fixture.teamId && userId) {
-      const team = await storage.getTeamById(fixture.teamId);
-      if (team && !storage.hasTeamAccess(team, userId, userEmail)) {
-        return res.status(403).json({ error: 'Access denied: only authorised coaches or organisers can update live match state' });
-      }
-    }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied: only authorised coaches or organisers can update live match state',
+    });
+    if (!authorizedTeam) return;
 
     // Body can be { liveMatchState: LiveMatchState, matchSquad?: MatchSquad } or directly LiveMatchState
     const payload = req.body;
@@ -1370,13 +1470,18 @@ router.put('/fixtures/:id/live-state', requireActiveSubscription, async (req: Au
 });
 
 // GET /api/fixtures/:id/live-status (Lightweight polling heartbeat with ETag / 304 conditional support)
-router.get('/fixtures/:id/live-status', async (req: Request, res: Response) => {
+router.get('/fixtures/:id/live-status', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     let fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied to fixture live status',
+    });
+    if (!authorizedTeam) return;
 
     if (fixture.liveMatchState) {
       const settings = await storage.getSettings(fixture.teamId);
@@ -1426,8 +1531,13 @@ router.get('/fixtures/:id/live-status', async (req: Request, res: Response) => {
     const timestampMs = new Date(updatedAt).getTime();
     const etag = `W/"${fixture.id}-${version}-${timestampMs}"`;
 
-    // Edge CDN & Browser Caching Headers
-    res.setHeader('Cache-Control', 'public, max-age=1, s-maxage=3, stale-while-revalidate=2');
+    // Authenticated / Private Caching Headers (avoid shared public CDN cross-tenant leaks in production)
+    res.setHeader(
+      'Cache-Control',
+      process.env.NODE_ENV === 'production'
+        ? 'private, max-age=1, must-revalidate'
+        : 'public, max-age=1, s-maxage=3, stale-while-revalidate=2'
+    );
     res.removeHeader('Pragma');
     res.removeHeader('Expires');
     res.setHeader('ETag', etag);
@@ -1460,8 +1570,9 @@ router.get('/fixtures/:id/live-status', async (req: Request, res: Response) => {
 });
 
 // GET /api/fixtures/:id/suggested-subs (Sideline substitution guide by interval)
-router.get('/fixtures/:id/suggested-subs', async (req: Request, res: Response) => {
+router.get('/fixtures/:id/suggested-subs', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const interval = req.query.interval ? parseInt(req.query.interval as string, 10) : 10;
     const rawSubsPerWindow = req.query.subsPerWindow as string | undefined;
@@ -1480,6 +1591,10 @@ router.get('/fixtures/:id/suggested-subs', async (req: Request, res: Response) =
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied to suggested substitutions',
+    });
+    if (!authorizedTeam) return;
 
     const players = await storage.getPlayers(fixture.teamId);
     const settings = await storage.getSettings(fixture.teamId);
@@ -1501,13 +1616,18 @@ router.get('/fixtures/:id/suggested-subs', async (req: Request, res: Response) =
 });
 
 // GET /api/fixtures/:id/export/whatsapp
-router.get('/fixtures/:id/export/whatsapp', async (req: Request, res: Response) => {
+router.get('/fixtures/:id/export/whatsapp', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
+    const authorizedTeam = await authorizeTeamAccess(req, res, fixture.teamId, {
+      errorMsg: 'Access denied to fixture announcement',
+    });
+    if (!authorizedTeam) return;
 
     const players = await storage.getPlayers(fixture.teamId);
     const settings = await storage.getSettings(fixture.teamId);
@@ -1538,6 +1658,7 @@ router.get('/changelog', async (_req: Request, res: Response) => {
 // GET /api/user/onboarding
 router.get('/user/onboarding', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const uid = req.user?.uid;
     if (!uid) {
       return res.json({ onboarding: DEFAULT_ONBOARDING_STATE });
@@ -1552,6 +1673,7 @@ router.get('/user/onboarding', async (req: AuthenticatedRequest, res: Response) 
 // POST /api/user/onboarding
 router.post('/user/onboarding', async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (!requireAuthInProduction(req, res)) return;
     const uid = req.user?.uid;
     const body = req.body as Partial<UserOnboardingState>;
 

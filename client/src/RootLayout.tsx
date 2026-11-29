@@ -75,8 +75,10 @@ function DashboardShell() {
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [mobileAuthDeepLink, setMobileAuthDeepLink] = useState<string | null>(null);
-  const isMobileAuthFlow =
-    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mobileAuth') === '1';
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isMobileAuthFlow = searchParams?.get('mobileAuth') === '1';
+  const mobileAuthState = searchParams?.get('mobileAuthState') || '';
 
   useEffect(() => {
     if (!isMobileAuthFlow || !currentUser) {
@@ -87,13 +89,12 @@ function DashboardShell() {
     (async () => {
       try {
         const idToken = await currentUser.getIdToken(true);
-        const refreshToken = (currentUser as any).stsTokenManager?.refreshToken || '';
         const params = new URLSearchParams({
           idToken,
-          refreshToken,
           uid: currentUser.uid || '',
           email: currentUser.email || '',
           displayName: currentUser.displayName || '',
+          ...(mobileAuthState ? { state: mobileAuthState } : {}),
         });
         const deepLink = `subshuffle://auth?${params.toString()}`;
         if (!cancelled) {
@@ -107,7 +108,7 @@ function DashboardShell() {
     return () => {
       cancelled = true;
     };
-  }, [isMobileAuthFlow, currentUser]);
+  }, [isMobileAuthFlow, mobileAuthState, currentUser]);
 
   const location = useLocation();
   const isPublicRoute = ['/', '/calculator', '/features', '/rules', '/guide', '/privacy', '/terms', '/delete-account'].includes(location.pathname);

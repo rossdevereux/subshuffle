@@ -4,6 +4,7 @@ import { useMatchday } from '../context/MatchdayContext';
 import { Copy, Check, ExternalLink, X, MessageSquare, Sparkles } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { trackWhatsAppExport } from '../utils/analytics';
+import { getAuthToken } from '../firebase';
 
 interface WhatsAppExportModalProps {
   isOpen: boolean;
@@ -12,7 +13,7 @@ interface WhatsAppExportModalProps {
 
 export const WhatsAppExportModal: React.FC<WhatsAppExportModalProps> = ({ isOpen, onClose }) => {
   const { t } = useTranslation();
-  const { activeFixture } = useMatchday();
+  const { activeFixture, currentUser } = useMatchday();
   const { showToast } = useToast();
   const [announcementText, setAnnouncementText] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
@@ -21,17 +22,29 @@ export const WhatsAppExportModal: React.FC<WhatsAppExportModalProps> = ({ isOpen
   useEffect(() => {
     if (isOpen && activeFixture) {
       setLoading(true);
-      fetch(`/api/fixtures/${activeFixture.id}/export/whatsapp`)
-        .then((res) => res.json())
-        .then((data) => {
+      (async () => {
+        try {
+          const token = await getAuthToken();
+          const headers: Record<string, string> = {};
+          if (token) {
+            headers['Authorization'] = `Bearer ${token}`;
+          } else if (import.meta.env.DEV) {
+            headers['x-user-id'] = currentUser?.uid || 'dev-user-123';
+            headers['Authorization'] = 'Bearer mock-dev-token';
+          }
+          const res = await fetch(`/api/fixtures/${activeFixture.id}/export/whatsapp`, { headers });
+          const data = await res.json();
           if (data.announcement) {
             setAnnouncementText(data.announcement);
           }
-        })
-        .catch((err) => console.error('Failed to fetch WhatsApp text:', err))
-        .finally(() => setLoading(false));
+        } catch (err) {
+          console.error('Failed to fetch WhatsApp text:', err);
+        } finally {
+          setLoading(false);
+        }
+      })();
     }
-  }, [isOpen, activeFixture]);
+  }, [isOpen, activeFixture, currentUser]);
 
   useEffect(() => {
     if (!isOpen) return;

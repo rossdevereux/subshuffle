@@ -557,6 +557,15 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Fetch teams list with offline cache and built-in demo fallback
   const refreshTeams = useCallback(async () => {
+    if (!currentUser && !import.meta.env.DEV) {
+      setTeams(DEMO_TEAMS);
+      const urlTeam = new URLSearchParams(window.location.search).get('team');
+      const matched = DEMO_TEAMS.find((t) => t.id === urlTeam);
+      setActiveTeamId(matched ? matched.id : DEMO_TEAMS[0].id);
+      setLoading(false);
+      return;
+    }
+
     try {
       const headers = await getAuthHeaders();
       const res = await fetch('/api/teams', { headers });

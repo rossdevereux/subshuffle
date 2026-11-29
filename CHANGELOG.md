@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-11-29
+
+### Security
+- **Critical & High Authentication, Tenant Isolation, Firestore Rules, Webhook & OAuth Hardening** ([#48](https://github.com/rossdevereux/subshuffle/issues/48)):
+  - Hardened [`optionalAuth`](server/src/middleware/auth.ts), `requireAuth`, and [`requireActiveSubscription`](server/src/middleware/requireActiveSubscription.ts) so spoofing headers (`x-user-*`, `x-subscription-*`, `x-bypass-subscription`), mock tokens, and unverified base64 JWTs are strictly rejected in production.
+  - Closed unauthenticated and cross-tenant IDOR gaps in [`StorageManager`](server/src/db/storage.ts) (`hasTeamAccess`, `filterTeamsForUser`, `getTeams`) and [`api.ts`](server/src/routes/api.ts) (`authorizeTeamAccess`, `requireAuthInProduction`), adding ownership validation across all fixture/team sub-routes, blocking mismatched `teamId` bulk imports and `dev-user-123` delete exemptions, removing `...req.body` mass assignment, enforcing `https://` validation on `mapsUrl`, and using private `Cache-Control` headers for live status in production.
+  - Locked down [`firestore.rules`](firestore.rules) (`adminUsers`, `settings`, `users/{uid}`, and `stripe_events` denied to client SDKs, `email_verified == true` enforced for email-based team matching, and `ownerId`/`ownerEmail` protected from non-owner updates).
+  - Enforced mandatory `stripe-signature` verification (`POST /api/billing/webhook`), allowlisted checkout/portal redirect URLs (`validateSafeRedirectUrl` in [`billing.ts`](server/src/routes/billing.ts) & [`PaywallModal.tsx`](client/src/components/PaywallModal.tsx)), added authenticated headers on [`WhatsAppExportModal.tsx`](client/src/components/WhatsAppExportModal.tsx) and `https://` guard on [`FixtureManager.tsx`](client/src/components/FixtureManager.tsx), and hardened mobile browser OAuth deep-link handoff with a single-use `state` nonce without `refreshToken` URL leakage ([`RootLayout.tsx`](client/src/RootLayout.tsx), [`mobileAuthService.ts`](mobile/src/services/mobileAuthService.ts), [`auth.tsx`](mobile/app/auth.tsx)).
+  - Added defensive authorization and hardening tests in [`securityHardening.test.ts`](server/src/tests/securityHardening.test.ts).
+
+### Added
+- **Security Audit & Defensive Penetration Testing Subagent**:
+  - Added [`security-pentest-specialist.md`](.agents/agents/security-pentest-specialist.md) and registered it in [`AGENTS.md`](AGENTS.md) to conduct authorized workspace security reviews, RBAC/IDOR authorization checks, Firestore rules audits, webhook integrity reviews, dependency/secret scanning, and local mock-harness security regression tests.
+
 ## [1.13.2] - 2026-11-29
 
 ### Fixed

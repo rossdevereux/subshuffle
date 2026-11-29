@@ -14,6 +14,7 @@ export interface AuthenticatedRequest extends Request {
   user?: {
     uid: string;
     email?: string;
+    emailVerified?: boolean;
     role?: 'owner' | 'coach' | 'viewer';
     superAdmin?: boolean;
     subscriptionStatus?: SubscriptionStatus;
@@ -123,6 +124,7 @@ export const requireAuth = async (
               (roleFromToken === 'owner'
                 ? process.env.INITIAL_ADMIN_EMAIL || 'admin@therovers.local'
                 : 'coach@therovers.local'),
+            email_verified: req.headers['x-email-verified'] !== 'false',
             role: roleFromToken,
             subscriptionStatus: (req.headers['x-subscription-status'] as SubscriptionStatus) || undefined,
             subscriptionTier: (req.headers['x-subscription-tier'] as SubscriptionTier) || undefined,
@@ -137,6 +139,10 @@ export const requireAuth = async (
               decoded = {
                 uid: payload.sub || payload.user_id || 'dev-user',
                 email: payload.email,
+                email_verified:
+                  payload.email_verified !== undefined
+                    ? Boolean(payload.email_verified)
+                    : req.headers['x-email-verified'] !== 'false',
                 role: payload.role || (req.headers['x-user-role'] as any) || 'viewer',
                 subscriptionStatus: payload.subscriptionStatus || (req.headers['x-subscription-status'] as SubscriptionStatus) || undefined,
                 subscriptionTier: payload.subscriptionTier || (req.headers['x-subscription-tier'] as SubscriptionTier) || undefined,
@@ -155,13 +161,15 @@ export const requireAuth = async (
       }
     }
 
+    const isProd = process.env.NODE_ENV === 'production';
     req.user = {
       uid: decoded.uid,
       email: decoded.email,
+      emailVerified: isProd ? decoded.email_verified === true : decoded.email_verified !== false,
       role: (decoded.role as 'owner' | 'coach' | 'viewer') || 'viewer',
       superAdmin: decoded.superAdmin === true,
-      subscriptionStatus: (decoded.subscriptionStatus as SubscriptionStatus) || (req.headers['x-subscription-status'] as SubscriptionStatus) || undefined,
-      subscriptionTier: (decoded.subscriptionTier as SubscriptionTier) || (req.headers['x-subscription-tier'] as SubscriptionTier) || undefined,
+      subscriptionStatus: (decoded.subscriptionStatus as SubscriptionStatus) || undefined,
+      subscriptionTier: (decoded.subscriptionTier as SubscriptionTier) || undefined,
       name: decoded.name,
       picture: decoded.picture,
     };
@@ -221,18 +229,51 @@ export const requireSuperAdmin = (
 
 /**
  * Optional Auth Middleware
- * Attaches decoded user and role if valid token is provided,
- * but allows public requests to proceed if unauthenticated.
+ * Attaches decoded user and role if a valid token is provided,
+ * allowing unauthenticated requests to continue only in explicit demo/public paths.
+ * In production, spoofing headers, mock tokens, and unverified JWT payloads are strictly rejected.
  */
-export const optionalAuth = (
+export const optionalAuth = async (
   req: AuthenticatedRequest,
-  _res: Response,
+  res: Response,
   next: NextFunction
-): void => {
-  // Check development test headers first
+): Promise<any> => {
+  const authHeader = req.headers.authorization;
+
+  if (process.env.NODE_ENV === 'production') {
+    if (!authHeader?.startsWith('Bearer ')) {
+      return next();
+    }
+
+    const token = authHeader.split('Bearer ')[1]?.trim();
+    if (!token) {
+      return next();
+    }
+
+    try {
+      const decoded = await getAuth().verifyIdToken(token);
+      req.user = {
+        uid: decoded.uid,
+        email: decoded.email,
+        emailVerified: decoded.email_verified === true,
+        role: (decoded.role as 'owner' | 'coach' | 'viewer') || 'viewer',
+        superAdmin: decoded.superAdmin === true,
+        subscriptionStatus: (decoded.subscriptionStatus as SubscriptionStatus) || undefined,
+        subscriptionTier: (decoded.subscriptionTier as SubscriptionTier) || undefined,
+        name: decoded.name,
+        picture: decoded.picture,
+      };
+      return next();
+    } catch {
+      return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+  }
+
+  // Non-production dev / test mode only
   const customUid = req.headers['x-user-id'] as string;
   const customEmail = req.headers['x-user-email'] as string;
   const customRole = req.headers['x-user-role'] as 'owner' | 'coach' | 'viewer';
+  const customEmailVerified = req.headers['x-email-verified'] !== 'false';
 
   const customStatus = req.headers['x-subscription-status'] as SubscriptionStatus;
   const customTier = req.headers['x-subscription-tier'] as SubscriptionTier;
@@ -241,6 +282,7 @@ export const optionalAuth = (
     req.user = {
       uid: customUid,
       email: customEmail || 'coach@therovers.local',
+      emailVerified: customEmailVerified,
       role: customRole || 'coach',
       subscriptionStatus: customStatus || undefined,
       subscriptionTier: customTier || undefined,
@@ -248,7 +290,6 @@ export const optionalAuth = (
     return next();
   }
 
-  const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
     return next();
   }
@@ -275,6 +316,7 @@ export const optionalAuth = (
     req.user = {
       uid: customUid || (token.startsWith('mock-token-') ? token.replace('mock-token-', '') : (roleFromToken === 'owner' ? 'admin-user-1' : 'dev-user-123')),
       email: customEmail || (roleFromToken === 'owner' ? (process.env.INITIAL_ADMIN_EMAIL || 'admin@therovers.local') : 'coach@therovers.local'),
+      emailVerified: customEmailVerified,
       role: roleFromToken,
       subscriptionStatus: customStatus || undefined,
       subscriptionTier: customTier || undefined,
@@ -289,6 +331,8 @@ export const optionalAuth = (
       req.user = {
         uid: payload.sub || payload.user_id || 'user',
         email: payload.email,
+        emailVerified:
+          payload.email_verified !== undefined ? Boolean(payload.email_verified) : customEmailVerified,
         role: (payload.role as 'owner' | 'coach' | 'viewer') || 'viewer',
         subscriptionStatus: payload.subscriptionStatus || customStatus || undefined,
         subscriptionTier: payload.subscriptionTier || customTier || undefined,

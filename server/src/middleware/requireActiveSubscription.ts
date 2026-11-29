@@ -73,8 +73,8 @@ export const requireActiveSubscription = async (
   res: Response,
   next: NextFunction
 ): Promise<any> => {
-  // Allow explicit bypass for testing or background dev seeding
-  if (req.headers['x-bypass-subscription'] === 'true') {
+  // Allow explicit bypass strictly in non-production dev/test environments
+  if (process.env.NODE_ENV !== 'production' && req.headers['x-bypass-subscription'] === 'true') {
     return next();
   }
 
