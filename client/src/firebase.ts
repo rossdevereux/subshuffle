@@ -78,8 +78,8 @@ export const getUserRoleFromToken = async (
 ): Promise<UserRole> => {
   if (!user) return 'viewer';
 
-  // Check URL query param override for instant local testing/debugging (e.g. ?role=owner)
-  if (typeof window !== 'undefined') {
+  // Check URL query param / localStorage role override strictly in Vite dev mode
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
     const urlParams = new URLSearchParams(window.location.search);
     const paramRole = urlParams.get('role');
     if (paramRole === 'owner' || paramRole === 'coach' || paramRole === 'viewer') {
@@ -103,8 +103,8 @@ export const getUserRoleFromToken = async (
     console.warn('Could not inspect Firebase token claims:', err);
   }
 
-  // Fallback for development if email matches or default
-  if (user.email && (user.email.includes('admin') || user.email.includes('owner'))) {
+  // Fallback email role heuristic strictly in local development
+  if (import.meta.env.DEV && user.email && (user.email.includes('admin') || user.email.includes('owner'))) {
     return 'owner';
   }
 

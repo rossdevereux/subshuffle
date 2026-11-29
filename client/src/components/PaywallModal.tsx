@@ -53,7 +53,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ isOpen, onClose }) =
       };
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
-      } else {
+      } else if (import.meta.env.DEV) {
         // Fallback for demo/dev session
         headers['x-user-id'] = 'dev-user-123';
         headers['x-user-role'] = 'coach';
@@ -113,7 +113,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ isOpen, onClose }) =
       };
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
-      } else {
+      } else if (import.meta.env.DEV) {
         headers['x-user-id'] = 'dev-user-123';
         headers['Authorization'] = 'Bearer mock-dev-token';
       }

@@ -9,6 +9,45 @@ import {
 const router = Router();
 
 export const JIRA_PROJECT_KEY = 'OPS';
+export const MAX_SUMMARY_LENGTH = 200;
+export const MAX_DESCRIPTION_LENGTH = 5000;
+export const MAX_TELEMETRY_FIELD_LENGTH = 256;
+export const SUPPORT_RATE_LIMIT_MAX = 5;
+export const SUPPORT_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+
+const supportRateLimitStore = new Map<string, number[]>();
+
+export function resetSupportRateLimitForTesting(): void {
+  supportRateLimitStore.clear();
+}
+
+function isSupportRateLimited(key: string, now = Date.now()): boolean {
+  const cutoff = now - SUPPORT_RATE_LIMIT_WINDOW_MS;
+  const timestamps = (supportRateLimitStore.get(key) || []).filter((ts) => ts > cutoff);
+  if (timestamps.length >= SUPPORT_RATE_LIMIT_MAX) {
+    supportRateLimitStore.set(key, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  supportRateLimitStore.set(key, timestamps);
+  return false;
+}
+
+/**
+ * Strips ASCII control characters to prevent ADF/log injection while optionally keeping newlines.
+ */
+export function stripControlChars(value: string, preserveNewlines = false): string {
+  if (preserveNewlines) {
+    return value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  }
+  return value.replace(/[\x00-\x1F\x7F]/g, ' ');
+}
+
+function sanitizeTelemetryField(value: unknown, fallback?: string): string | undefined {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = stripControlChars(value, false).trim().slice(0, MAX_TELEMETRY_FIELD_LENGTH);
+  return cleaned || fallback;
+}
 
 /**
  * Maps client-side support categories to Jira Service Management Issue Type IDs in the `OPS` project:
@@ -158,38 +197,58 @@ export async function submitSupportTicket(
     };
   }
 
-  if (!summary || typeof summary !== 'string' || summary.trim().length === 0) {
+  const cleanSummary =
+    typeof summary === 'string' ? stripControlChars(summary, false).trim() : '';
+  const cleanDescription =
+    typeof description === 'string' ? stripControlChars(description, true).trim() : '';
+
+  if (!cleanSummary) {
     return {
       status: 400,
       body: { error: 'Summary is required.' },
     };
   }
+  if (cleanSummary.length > MAX_SUMMARY_LENGTH) {
+    return {
+      status: 400,
+      body: { error: `Summary must be ${MAX_SUMMARY_LENGTH} characters or fewer.` },
+    };
+  }
 
-  if (!description || typeof description !== 'string' || description.trim().length === 0) {
+  if (!cleanDescription) {
     return {
       status: 400,
       body: { error: 'Description is required.' },
     };
   }
+  if (cleanDescription.length > MAX_DESCRIPTION_LENGTH) {
+    return {
+      status: 400,
+      body: { error: `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.` },
+    };
+  }
 
   const telemetry: SupportTelemetry = {
-    userEmail: userContext.email || clientTelemetry?.userEmail || 'unknown@subshuffle.local',
-    userId: userContext.uid || clientTelemetry?.userId || 'unknown',
-    activeTeamId: clientTelemetry?.activeTeamId,
-    activeFixtureId: clientTelemetry?.activeFixtureId,
-    currentPath: clientTelemetry?.currentPath || '/',
-    viewport: clientTelemetry?.viewport || 'unknown',
-    userAgent: clientTelemetry?.userAgent || 'unknown',
-    appVersion: clientTelemetry?.appVersion || '1.7.1',
-    onlineStatus: clientTelemetry?.onlineStatus ?? true,
-    timestamp: clientTelemetry?.timestamp || new Date().toISOString(),
+    userEmail:
+      sanitizeTelemetryField(userContext.email || clientTelemetry?.userEmail, 'unknown@subshuffle.local') ||
+      'unknown@subshuffle.local',
+    userId:
+      sanitizeTelemetryField(userContext.uid || clientTelemetry?.userId, 'unknown') || 'unknown',
+    activeTeamId: sanitizeTelemetryField(clientTelemetry?.activeTeamId),
+    activeFixtureId: sanitizeTelemetryField(clientTelemetry?.activeFixtureId),
+    currentPath: sanitizeTelemetryField(clientTelemetry?.currentPath, '/') || '/',
+    viewport: sanitizeTelemetryField(clientTelemetry?.viewport, 'unknown') || 'unknown',
+    userAgent: sanitizeTelemetryField(clientTelemetry?.userAgent, 'unknown') || 'unknown',
+    appVersion: sanitizeTelemetryField(clientTelemetry?.appVersion, '1.7.1') || '1.7.1',
+    onlineStatus: Boolean(clientTelemetry?.onlineStatus ?? true),
+    timestamp: sanitizeTelemetryField(clientTelemetry?.timestamp, new Date().toISOString()) || new Date().toISOString(),
   };
 
   const issueTypeId = JIRA_ISSUE_TYPE_MAP[category];
   const jiraPayload = buildJiraIssuePayload({
     category,
-    summary,
-    description,
+    summary: cleanSummary,
+    description: cleanDescription,
     telemetry,
   });
 
@@ -252,11 +311,14 @@ export async function submitSupportTicket(
         (responseData?.errors && Object.values(responseData.errors)[0]) ||
         `Jira API returned status ${response.status}`;
       console.error(`⚠️ Jira Service Management API error (${response.status}):`, responseData);
+      const isProd = process.env.NODE_ENV === 'production';
       return {
         status: response.status >= 400 && response.status < 600 ? response.status : 502,
         body: {
-          error: String(jiraErrorMsg),
-          details: responseData?.errors,
+          error: isProd
+            ? 'Failed to create support ticket. Please try again shortly.'
+            : String(jiraErrorMsg),
+          ...(isProd ? {} : { details: responseData?.errors }),
         },
       };
     }
@@ -291,6 +353,13 @@ export async function submitSupportTicket(
  * Creates a support or feedback issue in Jira Service Management (`OPS`).
  */
 router.post('/ticket', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const rateKey = `${req.user!.uid}:${req.ip || 'unknown'}`;
+  if (isSupportRateLimited(rateKey)) {
+    return res.status(429).json({
+      error: 'Too many support tickets submitted. Please wait a few minutes and try again.',
+    });
+  }
+
   const result = await submitSupportTicket(req.body, {
     uid: req.user!.uid,
     email: req.user!.email,

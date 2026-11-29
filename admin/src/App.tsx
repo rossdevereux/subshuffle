@@ -32,7 +32,7 @@ import {
 export const App: React.FC = () => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [devSignedIn, setDevSignedIn] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem('subshuffle_superadmin_dev_email'));
+    return import.meta.env.DEV && Boolean(localStorage.getItem('subshuffle_superadmin_dev_email'));
   });
   const [overview, setOverview] = useState<PlatformOverviewResponse | null>(null);
   const [users, setUsers] = useState<PlatformAdminUser[]>([]);
@@ -80,7 +80,7 @@ export const App: React.FC = () => {
 
   const handleGoogleSignIn = async () => {
     setFirewallError(null);
-    if (!isFirebaseConfigured) {
+    if (!isFirebaseConfigured && import.meta.env.DEV) {
       localStorage.setItem('subshuffle_superadmin_dev_email', 'admin@therovers.local');
       setDevSignedIn(true);
       return;

@@ -183,7 +183,7 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const navigate = useNavigate();
 
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    if (typeof window !== 'undefined') {
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
       const mockRaw = localStorage.getItem('subshuffle_mock_user');
       if (mockRaw) {
         try {
@@ -224,13 +224,15 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const headers: Record<string, string> = {};
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
-      } else if (currentUser?.uid) {
-        headers['x-user-id'] = currentUser.uid;
-        headers['x-user-email'] = currentUser.email || '';
-        headers['Authorization'] = 'Bearer mock-dev-token';
-      } else {
-        headers['x-user-id'] = 'dev-user-123';
-        headers['Authorization'] = 'Bearer mock-dev-token';
+      } else if (import.meta.env.DEV) {
+        if (currentUser?.uid) {
+          headers['x-user-id'] = currentUser.uid;
+          headers['x-user-email'] = currentUser.email || '';
+          headers['Authorization'] = 'Bearer mock-dev-token';
+        } else {
+          headers['x-user-id'] = 'dev-user-123';
+          headers['Authorization'] = 'Bearer mock-dev-token';
+        }
       }
 
       const res = await fetch('/api/billing/subscription', { headers });
@@ -356,7 +358,7 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       let resolvedUser = user;
-      if (!resolvedUser && typeof window !== 'undefined') {
+      if (!resolvedUser && import.meta.env.DEV && typeof window !== 'undefined') {
         const mockRaw = localStorage.getItem('subshuffle_mock_user');
         if (mockRaw) {
           try {
@@ -419,20 +421,22 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const token = await getAuthToken();
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
-      } else {
+      } else if (import.meta.env.DEV) {
         headers['Authorization'] = 'Bearer mock-token';
       }
-      headers['x-user-id'] = currentUser.uid;
-      if (currentUser.email) {
-        headers['x-user-email'] = currentUser.email;
+      if (import.meta.env.DEV) {
+        headers['x-user-id'] = currentUser.uid;
+        if (currentUser.email) {
+          headers['x-user-email'] = currentUser.email;
+        }
+        if (currentUser.displayName) {
+          headers['x-user-name'] = currentUser.displayName;
+        }
+        if (userRole) {
+          headers['x-user-role'] = userRole;
+        }
       }
-      if (currentUser.displayName) {
-        headers['x-user-name'] = currentUser.displayName;
-      }
-      if (userRole) {
-        headers['x-user-role'] = userRole;
-      }
-    } else {
+    } else if (import.meta.env.DEV) {
       // Local dev / demo fallback
       headers['x-user-id'] = 'dev-user-123';
       headers['x-user-email'] = 'coach@therovers.local';
