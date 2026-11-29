@@ -9,14 +9,17 @@ import {
   rebalanceRemainingPeriods,
   reconcileMatchSquadPlannedSubs,
   clampLiveMatchStateTimers,
+  normalizePositionPercentages,
+  sortPreferredPositionsByPercentages,
 } from '../services/rotationService.js';
 import { calculateSeasonDashboardSummary } from '../services/dashboardService.js';
 import { getChangelogData } from '../services/changelogService.js';
 import { getFormationsForTeamSize, DEFAULT_FORMATIONS } from '../db/formations.js';
-import { optionalAuth, AuthenticatedRequest } from '../middleware/auth.js';
+import { optionalAuth, requireAuth, isSuperAdminUser, AuthenticatedRequest } from '../middleware/auth.js';
 import { requireActiveSubscription } from '../middleware/requireActiveSubscription.js';
 import {
   Player,
+  BroadPosition,
   TeamSettings,
   Fixture,
   MatchSquad,
@@ -372,6 +375,23 @@ router.post('/teams/:id/formations', async (req: Request, res: Response) => {
 
 // ================= Players Endpoints (Scoped by teamId) =================
 
+const resolvePlayerPositionsAndPercentages = (
+  preferredPositions?: BroadPosition[],
+  positionPercentages?: Partial<Record<BroadPosition, number>>
+): {
+  preferredPositions: BroadPosition[];
+  positionPercentages?: Partial<Record<BroadPosition, number>>;
+} => {
+  const basePreferred: BroadPosition[] =
+    preferredPositions && preferredPositions.length > 0 ? preferredPositions : ['Midfield'];
+  if (!positionPercentages || Object.keys(positionPercentages).length === 0) {
+    return { preferredPositions: basePreferred };
+  }
+  const normalized = normalizePositionPercentages(basePreferred, positionPercentages);
+  const sorted = sortPreferredPositionsByPercentages(basePreferred, normalized);
+  return { preferredPositions: sorted, positionPercentages: normalized };
+};
+
 // GET /api/players?teamId=...
 router.get('/players', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -419,12 +439,20 @@ router.post('/players', requireActiveSubscription, async (req: AuthenticatedRequ
       }
     }
 
+    const resolvedPositions = resolvePlayerPositionsAndPercentages(
+      body.preferredPositions,
+      body.positionPercentages
+    );
+
     const newPlayer: Player = {
       id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       teamId: body.teamId.trim(),
       name: body.name.trim(),
       squadNumber: body.squadNumber,
-      preferredPositions: body.preferredPositions || ['Midfield'],
+      preferredPositions: resolvedPositions.preferredPositions,
+      ...(resolvedPositions.positionPercentages
+        ? { positionPercentages: resolvedPositions.positionPercentages }
+        : {}),
       specificPositions: body.specificPositions || [],
       isFixedPosition: body.isFixedPosition,
       fixedPosition: body.fixedPosition,
@@ -464,23 +492,34 @@ router.post('/players/bulk', requireActiveSubscription, async (req: Authenticate
       }
     }
 
-    const createdPlayers: Player[] = rawPlayers.map((body) => ({
-      id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      teamId: (body.teamId || resolvedTeamId).trim(),
-      name: (body.name || 'Unnamed Player').trim(),
-      squadNumber: body.squadNumber,
-      preferredPositions: body.preferredPositions && body.preferredPositions.length > 0 ? body.preferredPositions : ['Midfield'],
-      specificPositions: body.specificPositions || [],
-      isFixedPosition: body.isFixedPosition,
-      fixedPosition: body.fixedPosition,
-      unavailableDates: body.unavailableDates || [],
-      signOnDate: body.signOnDate,
-      leaveDate: body.leaveDate,
-      matchesPlayed: body.matchesPlayed || 0,
-      totalMinutesPlayed: body.totalMinutesPlayed || 0,
-      captainCount: body.captainCount || 0,
-      playerOfTheMatchCount: body.playerOfTheMatchCount || 0,
-    }));
+    const createdPlayers: Player[] = rawPlayers.map((body) => {
+      const resolvedPositions = resolvePlayerPositionsAndPercentages(
+        body.preferredPositions && body.preferredPositions.length > 0
+          ? body.preferredPositions
+          : ['Midfield'],
+        body.positionPercentages
+      );
+      return {
+        id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        teamId: (body.teamId || resolvedTeamId).trim(),
+        name: (body.name || 'Unnamed Player').trim(),
+        squadNumber: body.squadNumber,
+        preferredPositions: resolvedPositions.preferredPositions,
+        ...(resolvedPositions.positionPercentages
+          ? { positionPercentages: resolvedPositions.positionPercentages }
+          : {}),
+        specificPositions: body.specificPositions || [],
+        isFixedPosition: body.isFixedPosition,
+        fixedPosition: body.fixedPosition,
+        unavailableDates: body.unavailableDates || [],
+        signOnDate: body.signOnDate,
+        leaveDate: body.leaveDate,
+        matchesPlayed: body.matchesPlayed || 0,
+        totalMinutesPlayed: body.totalMinutesPlayed || 0,
+        captainCount: body.captainCount || 0,
+        playerOfTheMatchCount: body.playerOfTheMatchCount || 0,
+      };
+    });
 
     const saved = await storage.bulkSavePlayers(createdPlayers);
     res.status(201).json(saved);
@@ -529,11 +568,30 @@ router.put('/players/:id', async (req: AuthenticatedRequest, res: Response) => {
       }
     }
 
+    const body = req.body as Partial<Player>;
+    const hasIncomingPercentages = Object.prototype.hasOwnProperty.call(body, 'positionPercentages');
+    const shouldResolvePercentages =
+      hasIncomingPercentages ||
+      (Boolean(existing.positionPercentages) && Array.isArray(body.preferredPositions));
+
     const updated: Player = {
       ...existing,
-      ...req.body,
+      ...body,
       id,
     };
+
+    if (shouldResolvePercentages) {
+      const resolvedPositions = resolvePlayerPositionsAndPercentages(
+        updated.preferredPositions,
+        hasIncomingPercentages ? body.positionPercentages : existing.positionPercentages
+      );
+      updated.preferredPositions = resolvedPositions.preferredPositions;
+      if (resolvedPositions.positionPercentages) {
+        updated.positionPercentages = resolvedPositions.positionPercentages;
+      } else {
+        delete updated.positionPercentages;
+      }
+    }
 
     const saved = await storage.savePlayer(updated);
     res.json(saved);
@@ -1517,5 +1575,48 @@ router.post('/user/onboarding', async (req: AuthenticatedRequest, res: Response)
     res.status(500).json({ error: 'Failed to update onboarding state', details: err.message });
   }
 });
+
+// ================= Account & Personal Data Deletion (GDPR & App Store Compliance) =================
+
+// DELETE /api/account/me (also aliased at /api/users/me)
+const handleAccountDeletion = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const uid = req.user?.uid;
+    const email = req.user?.email;
+    if (!uid) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+
+    // Safety restriction: prevent accidental self-deletion of active platform super-admin in production
+    if (isSuperAdminUser(req.user) && process.env.NODE_ENV === 'production') {
+      return res.status(403).json({
+        error: 'Safety restriction: Cannot delete the active Platform Super-Administrator account.',
+      });
+    }
+
+    // 1. Permanently delete all teams, squad players, match fixtures, lineups, and user records
+    const details = await storage.deleteUserAccount(uid, email);
+
+    // 2. Delete user identity from Firebase Authentication
+    try {
+      await getAuth().deleteUser(uid);
+    } catch (authErr: any) {
+      // In dev or test environments with mock tokens or mock users, ignore if user not found
+      console.warn(`Firebase Auth user deletion notice for ${uid}:`, authErr?.message || authErr);
+    }
+
+    res.json({
+      success: true,
+      message: 'Account and all associated personal data have been permanently deleted.',
+      details,
+    });
+  } catch (err: any) {
+    console.error('Account deletion error:', err);
+    res.status(500).json({ error: 'Failed to delete account', details: err.message });
+  }
+};
+
+router.delete('/account/me', requireAuth, handleAccountDeletion);
+router.delete('/users/me', requireAuth, handleAccountDeletion);
 
 export default router;

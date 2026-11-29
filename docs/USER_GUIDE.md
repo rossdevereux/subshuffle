@@ -96,13 +96,13 @@ SubShuffle automatically pre-configures standard Football Association (FA) youth
 
 ### Match Rules & Duration
 In the **Team & League Settings** dialog (accessible via the gear icon or your profile avatar menu):
-- **Match Period Count:** Choose between **2 Halves** (traditional) or **4 Quarters** (frequently used in U7–U10 leagues).
-- **Period Duration:** Set the length in minutes of each half or quarter (e.g. 25 minutes per half for a 50-minute U10 fixture).
+- **Match Period Count:** Choose between **1 Period (Whole Match — Continuous Sub Plan)**, **2 Halves** (traditional), or **4 Quarters** (frequently used in U7–U10 leagues).
+- **Period Duration:** Set the length in minutes of each half or quarter (e.g. 25 minutes per half for a 50-minute U10 fixture, or up to 120 minutes when running a single Whole Match period).
 - **Substitution & Rotation Timing:**
   - **At Period Breaks:** Standard quarter/half rotations where substitutes enter between periods.
-  - **In-Game Rolling Substitutions:** Keep the starting lineup on the pitch across half-time and schedule rolling changes mid-half (e.g. at minute 12.5 of each 25-minute half).
+  - **In-Game Rolling Substitutions:** Keep the starting lineup on the pitch across half-time and schedule rolling changes mid-half (e.g. at minute 12.5 of each 25-minute half) or continuously across a single whole-match period.
   - **Hybrid:** Combines scheduled break changes with mid-period rolling substitution cues.
-- **Keep Lineup Across Half-Time:** Toggle this to prevent auto-rotation from scrambling your pitch players at the half-time break. The starting 7 will continue into the second half, with substitutes rotated in mid-game.
+- **Keep Lineup Across Half-Time:** Toggle this to prevent auto-rotation from scrambling your pitch players at the half-time break. Any live or scheduled substitutions made in the first half automatically carry forward into the second half so your on-pitch lineup and bench continue seamlessly without resetting.
 - **Suggested Sub Interval:** Specify target minutes between rolling sideline changes (e.g. 10–12 minutes).
 
 ### Equal Playing Time Thresholds
@@ -145,6 +145,12 @@ Every player can have general position preferences:
 - **Midfield (CM, LM, RM)**
 - **Attack (ST, CF)**
 
+#### Position Priority Percentages (Time Splits)
+If a player enjoys playing more than one position—for example, **80% in Defence and 20% in Midfield** or **50% in Attack and 50% in Midfield**—you can set exact time split targets on their player card:
+1. Open **Squad** and add or edit a player, then select two or more preferred positions.
+2. In the **Position Preference & Time Split** panel, tap a quick preset (such as `80 / 20`, `70 / 30`, `60 / 40`, or `50 / 50`) or drag the sliders (`-5%` / `+5%`). Remaining positions automatically rebalance so the total always stays at **100%**, and your highest percentage becomes their `#1 Primary` position.
+3. During auto-rotation, rolling substitution scheduling, and sideline sub suggestions, SubShuffle tracks how many minutes each player has already spent in each role and rotates stints toward their target split—while always keeping **equal overall playing time** as the #1 rule.
+
 #### Fixed Goalkeeper Lock
 Many grassroots teams have a dedicated goalkeeper who does not rotate into outfield positions, or who plays the full match in goal.
 - When editing a player, toggle **Fixed Position**.
@@ -160,7 +166,7 @@ Parents often let coaches know weeks in advance when a player will be on holiday
 ### Bulk CSV Roster Import
 If you have an existing spreadsheet of players from your club registration:
 1. Open the **Squad** tab and click **Import CSV**.
-2. Download our template or upload a CSV file with columns: `Name, SquadNumber, Positions`.
+2. Download our template or upload a CSV file with columns: `Name, SquadNumber, Positions` (and optional `SpecificPositions, SignOnDate, LeaveDate, MatchesPlayed, TotalMinutesPlayed, PositionPercentages` such as `Defence:80;Midfield:20`).
 3. Preview and confirm the roster — all players are created in a single click.
 
 ---
@@ -174,12 +180,12 @@ Plan your season fixtures from the **Fixtures** page:
 3. Optionally add pitch directions, venue postcode, and meet time.
 
 #### Fixture-Specific Overrides (Friendlies, Tournaments & Cup Halves)
-Grassroots teams often play different formats across competitions (for example, 4 quarters for Saturday league matches, but 2 halves for Sunday cup ties or tournaments). By tapping **Edit Fixture** (✏️), you can override:
+Grassroots teams often play different formats across competitions (for example, 4 quarters for Saturday league matches, 2 halves for Sunday cup ties, or a single continuous clock for tournaments and festival matches). By tapping **Edit Fixture** (✏️), you can override:
 - **Squad Cap & Pitch Size:** Tailor team sheet limits (e.g., 5v5 festival or 9v9 cup tie).
-- **Match Periods & Duration:** Customize halves or quarters and minute lengths.
+- **Match Periods & Duration:** Customize **1 Period (Whole Match — Continuous Sub Plan)**, **2 Halves**, or **4 Quarters** and minute lengths (up to 120 minutes). Choosing **1 Period (Whole Match)** removes half-time period breaks so you can schedule rolling substitutions across a single continuous timeline from kick-off to full-time.
 - **Substitution Timing Strategy:** Switch between *At Period Breaks*, *In-Game Rolling Subs*, or *Hybrid* for a single match without modifying global club settings.
-- **Lineup Continuity:** Force the starting lineup to carry forward across half-time into Period 2.
-- **Mid-Period Sub Interval:** Set custom minute marks (e.g. 12.5m) to prompt rolling sideline swaps.
+- **Lineup Continuity:** Automatically carries your active on-pitch lineup and bench forward from Period 1 into Period 2, including any live substitutions made during the first half.
+- **Mid-Period Sub Interval:** Set custom minute marks (e.g. 10m or 12.5m) to prompt rolling sideline swaps.
 
 ### Selecting the Matchday Squad
 Not every player attends every fixture due to squad caps or illness:
@@ -236,12 +242,13 @@ You can also design custom formations by clicking the formation badge and draggi
 ## 5. Pitchside Live Match Tracking
 
 ### The Pitchside Match Stopwatch
-On matchday morning, tap **Live Match** in the top toolbar:
+On matchday morning, tap **Live Match** in the top toolbar on the web planner — or open the **⏱️ Live Match** tab directly in the SubShuffle mobile app, which acts as a dedicated **Touchline Live Match Companion** on matchday (while mid-week squad, holiday, and formation planning are handled in the full Web Planner via 1-tap handoff links on the **🌐 Web & Account** tab):
 - Tap **Start Period** to start the pitchside stopwatch.
 - The timer runs accurately pitchside and automatically synchronizes with the cloud — if your phone battery dies, you refresh your screen, or you switch apps, the clock continues running with zero time drift.
 - Tap **Pause** at any point for referee injury stoppages.
 - **Auto-Stop at Period End & Stoppage Time:** When the stopwatch reaches your configured period duration (e.g. `25:00`), it automatically stops and sounds the referee whistle so the clock never runs on forever if you put your phone in your pocket. A **Period Complete** banner appears with a 1-tap button to advance to the next period (or **Complete Match** at full-time), plus **+1m Stoppage** and **+3m Stoppage** buttons if the referee plays injury time.
-- **Period Continuity Banner:** When rolling substitutions or lineup continuity is active, kicking off Period 2 highlights a reassuring banner (`⚡ Starting Half 2 with the same lineup`), confirming that your active outfield players resume without an unnecessary half-time reset.
+- **1-Tap Whole Match Continuous Plan (`⚡ Whole Match Plan`):** Prefer a single continuous match clock and rolling sub timeline without half-time period breaks? Tap **⚡ Whole Match Plan** directly inside the **Live Match** console (on web or mobile) to convert a multi-period fixture into a single continuous whole-game rotation plan, or switch back to halves/quarters at any time.
+- **Seamless Half-Time Lineup Continuity:** When using rolling substitutions across halves or quarters, any scheduled or custom substitutions you execute in the first half automatically carry forward to unstarted subsequent periods (`Period 2+`). Kicking off Period 2 highlights a reassuring banner (`⚡ Starting Half 2 with the same lineup`), confirming that your active on-pitch players and bench resume seamlessly without reverting or scrambling at half-time.
 
 ### Sideline Substitution Alarms
 If you use rolling substitutions within halves (e.g. every 5, 8, 10, 12, or 15 minutes):
@@ -359,13 +366,22 @@ Need help on matchday, want to suggest a grassroots feature, or spotted a bug on
 *A: SubShuffle's rotation algorithm handles any squad size (e.g. 9 players for a 7v7 match). The engine splits periods to ensure all players receive equal playing time within 1 to 2 minutes of difference.*
 
 **Q: How do I install SubShuffle as an app on my phone?**  
-*A: In Safari on iOS, tap the Share icon and select **Add to Home Screen**. In Chrome on Android, tap the three dots and tap **Install App**. SubShuffle will open full-screen like a native app with zero browser address bar distractions.*
+*A: SubShuffle is available both as an installable Progressive Web App (in Safari on iOS, tap Share -> **Add to Home Screen**; in Chrome on Android, tap **Install App**) and via the native React Native (Expo) mobile app (`mobile/`), which is designed as a streamlined **Touchline Live Match Companion**. It puts the pocket-safe period stopwatch, background substitution alarms (`expo-notifications`), live scoreboard, 1-tap rolling and custom substitutions, injury rebalancing, and starting pitch/bench preview directly on the main **⏱️ Live Match** tab, with 1-tap links on the **🌐 Web & Account** tab to open the full SubShuffle Web Planner for mid-week squad, holiday, and formation planning. Android users can also download the standalone `subshuffle-v<version>.apk` installer directly from the repository's **GitHub Releases** page.*
+
+**Q: I signed in with Google on the Android app — what should happen?**  
+*A: When you tap **Continue with Google**, your Android phone displays its native Google account picker so you can tap your account to sign in immediately without opening an external browser or typing a password. Your real teams and upcoming fixtures load right into the **⏱️ Live Match** tab. If your device lacks Google Play Services or you prefer a browser sign-in, tap **Use Browser Sign-In Instead** to perform a browser handoff. Any formations, lineups, and scheduled substitutions you prepare in the Web Planner appear automatically on the touchline, and you can jump back to the full Web Planner anytime with one tap from the **🌐 Web & Account** tab.*
 
 **Q: Can multiple coaches manage the same team?**  
 *A: Yes. In the **Teams** tab, click **Share Team** and enter your assistant coach's email address. They will receive instant access to co-manage lineups and matchday substitutions.*
 
 **Q: How does SubShuffle protect club and player privacy?**  
 *A: SubShuffle uses role-based access tokens to ensure only authorized coaches have access to team squads. Matchday telemetry (such as anonymous feature adoption metrics like auto-rotations run and live stopwatch activations) uses Google Analytics (GA4) with zero personally identifiable child player information transmitted.*
+
+**Q: How can I permanently delete my coach account and all squad data?**  
+*A: SubShuffle provides complete self-service account deletion and GDPR Right to Erasure:
+- **On the Web:** Visit the dedicated [Delete Account Page](/delete-account) or open **Settings ⚙️** -> **Billing & Plan** and click **Delete Account...** in the Danger Zone.
+- **In the Mobile App:** Open the **🌐 Web & Account** tab, scroll to **💬 Support & Account**, and tap **🗑️ Permanently Delete Account & All Data**.
+- **Via Email:** If you cannot sign in, send an erasure request to **privacy@subshuffle.com** from the email registered to your coach account. Deletion cascades immediately across all your teams, players, lineups, and match history.*
 
 **Q: How does SubShuffle ensure fast pitchside responsiveness on mobile devices?**  
 *A: SubShuffle monitors network latency and client operations in real-time using Firebase Performance Monitoring. Core workflows like rotation calculations and live touchline substitutions are benchmarked continuously to ensure smooth performance even on low-end mobile devices and flaky touchline connections.*

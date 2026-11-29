@@ -1,5 +1,5 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
-import { Outlet, useNavigate, useLocation } from '@tanstack/react-router';
+import { Outlet, useNavigate, useLocation, Link } from '@tanstack/react-router';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { MatchdayProvider, useMatchday } from './context/MatchdayContext';
 import { OnboardingProvider } from './components/onboarding/OnboardingContext';
@@ -74,9 +74,43 @@ function DashboardShell() {
   const [editActiveFixtureOpen, setEditActiveFixtureOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
+  const [mobileAuthDeepLink, setMobileAuthDeepLink] = useState<string | null>(null);
+  const isMobileAuthFlow =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mobileAuth') === '1';
+
+  useEffect(() => {
+    if (!isMobileAuthFlow || !currentUser) {
+      setMobileAuthDeepLink(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const idToken = await currentUser.getIdToken(true);
+        const refreshToken = (currentUser as any).stsTokenManager?.refreshToken || '';
+        const params = new URLSearchParams({
+          idToken,
+          refreshToken,
+          uid: currentUser.uid || '',
+          email: currentUser.email || '',
+          displayName: currentUser.displayName || '',
+        });
+        const deepLink = `subshuffle://auth?${params.toString()}`;
+        if (!cancelled) {
+          setMobileAuthDeepLink(deepLink);
+          window.location.href = deepLink;
+        }
+      } catch (err) {
+        console.warn('Failed to generate mobile auth handoff link:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMobileAuthFlow, currentUser]);
 
   const location = useLocation();
-  const isPublicRoute = ['/', '/calculator', '/features', '/rules', '/guide'].includes(location.pathname);
+  const isPublicRoute = ['/', '/calculator', '/features', '/rules', '/guide', '/privacy', '/terms', '/delete-account'].includes(location.pathname);
 
   useEffect(() => {
     const handleBeforePrint = () => {
@@ -155,9 +189,30 @@ function DashboardShell() {
     showToast('Match sheet period lineups cleared.', 'info');
   };
 
+  const mobileAuthBanner = isMobileAuthFlow ? (
+    <div className="bg-emerald-950/95 border-b border-emerald-500/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 z-50">
+      <div className="text-xs sm:text-sm font-bold text-emerald-200">
+        {currentUser
+          ? `Signed in as ${currentUser.email || currentUser.displayName}. Tap to return to the SubShuffle Mobile App.`
+          : 'Sign in with Google or Email below to connect your SubShuffle Mobile App.'}
+      </div>
+      {mobileAuthDeepLink ? (
+        <a
+          href={mobileAuthDeepLink}
+          className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg"
+        >
+          📲 Open in SubShuffle Mobile App
+        </a>
+      ) : (
+        <AuthButton />
+      )}
+    </div>
+  ) : null;
+
   if (isPublicRoute) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 font-sans">
+        {mobileAuthBanner}
         <Outlet />
         <GlobalModals
           confirmResetOpen={confirmResetOpen}
@@ -223,6 +278,7 @@ function DashboardShell() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[var(--surface-base)] text-[var(--text-main)] flex flex-col selection:bg-[var(--kit-primary)] selection:text-white transition-colors duration-200">
+      {mobileAuthBanner}
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-sky-600 focus:text-white focus:font-bold focus:text-xs focus:shadow-lg"
@@ -602,14 +658,28 @@ function DashboardShell() {
               <Palette className="w-3.5 h-3.5 text-indigo-400" />
               <span>Design System & Kits</span>
             </button>
-            <button
-              onClick={() => setPrivacyOpen(true)}
+            <Link
+              to="/privacy"
               className="hover:text-emerald-400 transition cursor-pointer flex items-center gap-1 font-semibold"
               title="View youth football GDPR compliance rules and privacy policy"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Privacy & GDPR</span>
-            </button>
+              <span>Privacy &amp; GDPR</span>
+            </Link>
+            <Link
+              to="/terms"
+              className="hover:text-slate-300 transition cursor-pointer flex items-center gap-1 font-semibold"
+              title="View SubShuffle terms and conditions"
+            >
+              <span>Terms &amp; Conditions</span>
+            </Link>
+            <Link
+              to="/delete-account"
+              className="hover:text-rose-400 transition cursor-pointer flex items-center gap-1 font-semibold"
+              title="Delete coach account and squad data (GDPR Right to Erasure)"
+            >
+              <span>Delete Account</span>
+            </Link>
           </div>
         </div>
       </footer>

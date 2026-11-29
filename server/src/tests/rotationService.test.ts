@@ -16,8 +16,10 @@ import {
   filterActivePlannedInGameSubs,
   reconcileMatchSquadPlannedSubs,
   clampLiveMatchStateTimers,
+  normalizePositionPercentages,
+  rebalanceRemainingPeriods,
 } from '../services/rotationService.js';
-import { Player, Fixture, TeamSettings } from '../types.js';
+import { Player, Fixture, TeamSettings, BroadPosition } from '../types.js';
 
 // Helper to create mock player
 const createMockPlayer = (
@@ -1784,6 +1786,467 @@ describe('rotationService: Position Preference & Substitutions Suite', () => {
       assert.equal(stoppedAtEnd, true);
       assert.equal(finishedStoppage.isRunning, false);
       assert.equal(finishedStoppage.elapsedSeconds, 28 * 60, 'Capped at 25m + 3m stoppage = 1680s');
+    });
+
+    it('supports 1-Period Whole Match Continuous Sub Plan with multi-window rolling rotations and 50%+ fair play compliance', () => {
+      const players: Player[] = [
+        createMockPlayer('gk1', 'Keeper One', ['Goalkeeper'], { isFixedPosition: true, fixedPosition: 'GK' }),
+        createMockPlayer('p2', 'Def One', ['Defence']),
+        createMockPlayer('p3', 'Def Two', ['Defence']),
+        createMockPlayer('p4', 'Mid One', ['Midfield']),
+        createMockPlayer('p5', 'Mid Two', ['Midfield']),
+        createMockPlayer('p6', 'Mid Three', ['Midfield']),
+        createMockPlayer('p7', 'Att One', ['Attack']),
+        createMockPlayer('p8', 'Sub Def', ['Defence']),
+        createMockPlayer('p9', 'Sub Mid', ['Midfield']),
+      ];
+
+      const settings = createMockSettings({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 9,
+        matchPeriodCount: 1,
+        periodDurationMinutes: 50,
+        midPeriodSubIntervalMinutes: 12.5,
+        targetGameTimePercent: 50,
+      });
+
+      const fixture = createMockFixture({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 9,
+        matchPeriodCount: 1,
+        periodDurationMinutes: 50,
+        midPeriodSubIntervalMinutes: 12.5,
+      });
+
+      const squad = generateFairRotation(fixture, players, settings);
+      assert.equal(squad.lineupsByPeriod.length, 1, 'Whole Match mode must have exactly 1 continuous period');
+      assert.ok(squad.plannedInGameSubs && squad.plannedInGameSubs.length >= 6, 'Should generate multi-window rolling subs across the 50m match (12.5m, 25m, 37.5m)');
+
+      // Every planned sub must be valid in chronological order
+      const validSubs = filterActivePlannedInGameSubs(squad);
+      assert.equal(validSubs.length, squad.plannedInGameSubs!.length, 'All generated whole-match multi-window subs must be chronologically valid');
+
+      // Every player must meet the 50% fair play target
+      const stats = calculateMatchStats(squad, players, settings, undefined, fixture);
+      stats.forEach((st) => {
+        assert.equal(
+          st.meetsTarget,
+          true,
+          `Player ${st.player.name} (${st.minutesPlayed}m / ${st.gameTimePercent}%) should meet 50% fair play target in 1-period whole match`
+        );
+      });
+
+      // Verify WhatsApp announcement formats 1-period whole match cleanly
+      const announcement = generateWhatsAppAnnouncement({ ...fixture, matchSquad: squad }, players, settings);
+      assert.ok(announcement.includes('Whole Match (50 mins continuous)'));
+      assert.ok(announcement.includes("Min 13'"));
+    });
+  });
+
+  describe('Positional Priority Percentages (Issue #45)', () => {
+    it('normalizes 1, 2, 3, and 4 position splits and defaults cleanly summing to 100%', () => {
+      assert.deepEqual(normalizePositionPercentages(['Defence']), { Defence: 100 });
+      assert.deepEqual(normalizePositionPercentages(['Defence', 'Midfield']), { Defence: 70, Midfield: 30 });
+      assert.deepEqual(normalizePositionPercentages(['Defence', 'Midfield', 'Attack']), {
+        Defence: 60,
+        Midfield: 25,
+        Attack: 15,
+      });
+      assert.deepEqual(normalizePositionPercentages(['Goalkeeper', 'Defence', 'Midfield', 'Attack']), {
+        Goalkeeper: 50,
+        Defence: 25,
+        Midfield: 15,
+        Attack: 10,
+      });
+
+      const nonHundred = normalizePositionPercentages(['Defence', 'Midfield'], { Defence: 4, Midfield: 1 });
+      assert.deepEqual(nonHundred, { Defence: 80, Midfield: 20 });
+
+      const threeWayScaled = normalizePositionPercentages(['Defence', 'Midfield', 'Attack'], {
+        Defence: 1,
+        Midfield: 1,
+        Attack: 1,
+      });
+      const sum = (threeWayScaled.Defence || 0) + (threeWayScaled.Midfield || 0) + (threeWayScaled.Attack || 0);
+      assert.equal(sum, 100);
+    });
+
+    it('applies dynamic positional deficit boost in getPositionPreferenceScore based on matchPositionMinutesSoFar', () => {
+      const xavi = createMockPlayer('xavi', 'Xavi', ['Defence', 'Midfield'], {
+        positionPercentages: { Defence: 80, Midfield: 20 },
+      });
+
+      // Minute 0: Defence (80%) strongly beats Midfield (20%)
+      const defStart = getPositionPreferenceScore(xavi, 'Defence', 'CB', {}, 10);
+      const midStart = getPositionPreferenceScore(xavi, 'Midfield', 'CM', {}, 10);
+      assert.ok(defStart > midStart, `At minute 0, Defence (${defStart}) should outrank Midfield (${midStart})`);
+
+      // After 20 mins in Defence and 0 mins in Midfield, next 10m stint puts projected total at 30m:
+      // Target Midfield = 20% of 30m = 6m (deficit 6m), Target Defence = 80% of 30m = 24m (deficit 4m)
+      // So Midfield should receive a dynamic deficit boost above Defence!
+      const defAfter20 = getPositionPreferenceScore(xavi, 'Defence', 'CB', { Defence: 20, Midfield: 0 }, 10);
+      const midAfter20 = getPositionPreferenceScore(xavi, 'Midfield', 'CM', { Defence: 20, Midfield: 0 }, 10);
+      assert.ok(
+        midAfter20 > defAfter20,
+        `After 20m in Defence, Midfield (${midAfter20}) should be boosted above Defence (${defAfter20})`
+      );
+
+      // Conversely, if Xavi started 10m in Midfield and 0m in Defence, Defence must strongly dominate next
+      const defAfterMid = getPositionPreferenceScore(xavi, 'Defence', 'CB', { Defence: 0, Midfield: 10 }, 10);
+      const midAfterMid = getPositionPreferenceScore(xavi, 'Midfield', 'CM', { Defence: 0, Midfield: 10 }, 10);
+      assert.ok(
+        defAfterMid > midAfterMid,
+        `After 10m in Midfield, Defence (${defAfterMid}) must strongly outrank Midfield (${midAfterMid})`
+      );
+    });
+
+    it('allocates multi-period stints matching 80/20 and 50/50 position splits in generateFairRotation', () => {
+      // 7v7 across 4 periods (4 x 12.5m): 7 players on pitch with zero bench so Xavi & Leo play all 4 periods
+      const players: Player[] = [
+        createMockPlayer('gk1', 'Goalie Sam', ['Goalkeeper'], { isFixedPosition: true, fixedPosition: 'GK' }),
+        createMockPlayer('xavi', 'Xavi Split', ['Defence', 'Midfield'], {
+          positionPercentages: { Defence: 80, Midfield: 20 },
+        }),
+        createMockPlayer('d2', 'Def Specialist', ['Defence']),
+        createMockPlayer('m1', 'Mid Flex', ['Midfield', 'Defence'], {
+          positionPercentages: { Midfield: 75, Defence: 25 },
+        }),
+        createMockPlayer('m2', 'Mid Specialist', ['Midfield']),
+        createMockPlayer('leo', 'Leo Balanced', ['Attack', 'Midfield'], {
+          positionPercentages: { Attack: 50, Midfield: 50 },
+        }),
+        createMockPlayer('a1', 'Att Specialist', ['Attack', 'Midfield'], {
+          positionPercentages: { Attack: 75, Midfield: 25 },
+        }),
+      ];
+
+      const settings = createMockSettings({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 7,
+        matchPeriodCount: 4,
+        periodDurationMinutes: 12.5,
+        defaultFormation: '2-3-1',
+        targetGameTimePercent: 50,
+      });
+
+      const fixture = createMockFixture({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 7,
+        matchPeriodCount: 4,
+        periodDurationMinutes: 12.5,
+        formation: '2-3-1',
+      });
+
+      const squad = generateFairRotation(fixture, players, settings);
+      assert.equal(squad.lineupsByPeriod.length, 4);
+
+      const xaviCounts: Record<BroadPosition, number> = { Goalkeeper: 0, Defence: 0, Midfield: 0, Attack: 0 };
+      const leoCounts: Record<BroadPosition, number> = { Goalkeeper: 0, Defence: 0, Midfield: 0, Attack: 0 };
+
+      squad.lineupsByPeriod.forEach((l) => {
+        const xaviSlot = l.onPitch.find((op) => op.playerId === 'xavi');
+        if (xaviSlot) xaviCounts[positionToBroad(xaviSlot.position)] += 1;
+
+        const leoSlot = l.onPitch.find((op) => op.playerId === 'leo');
+        if (leoSlot) leoCounts[positionToBroad(leoSlot.position)] += 1;
+      });
+
+      assert.ok(
+        xaviCounts.Defence > xaviCounts.Midfield,
+        `Xavi (80/20) should play predominantly Defence (got Defence=${xaviCounts.Defence}, Midfield=${xaviCounts.Midfield})`
+      );
+      assert.ok(
+        xaviCounts.Midfield >= 1,
+        `Xavi (80/20) should receive at least 1 Midfield period (got Midfield=${xaviCounts.Midfield})`
+      );
+      assert.equal(
+        leoCounts.Attack + leoCounts.Midfield,
+        4,
+        'Leo (50/50) should play across Attack and Midfield'
+      );
+      assert.ok(
+        leoCounts.Attack >= 1 && leoCounts.Midfield >= 1,
+        `Leo (50/50) should play both Attack and Midfield (got Attack=${leoCounts.Attack}, Midfield=${leoCounts.Midfield})`
+      );
+    });
+
+    it('allocates Defence and Midfield stints across 1-period Whole Match rolling sub plan while keeping fair play', () => {
+      const players: Player[] = [
+        createMockPlayer('gk1', 'Keeper One', ['Goalkeeper'], {
+          isFixedPosition: true,
+          fixedPosition: 'GK',
+          totalMinutesPlayed: 320,
+        }),
+        createMockPlayer('xavi', 'Xavi Split', ['Defence', 'Midfield'], {
+          positionPercentages: { Defence: 80, Midfield: 20 },
+          totalMinutesPlayed: 150,
+        }),
+        createMockPlayer('d2', 'Def Two', ['Defence'], { totalMinutesPlayed: 250 }),
+        createMockPlayer('m1', 'Mid One', ['Midfield', 'Defence'], {
+          positionPercentages: { Midfield: 70, Defence: 30 },
+          totalMinutesPlayed: 220,
+        }),
+        createMockPlayer('m2', 'Mid Two', ['Midfield'], { totalMinutesPlayed: 230 }),
+        createMockPlayer('m3', 'Mid Three', ['Midfield'], { totalMinutesPlayed: 200 }),
+        createMockPlayer('a1', 'Att One', ['Attack'], { totalMinutesPlayed: 240 }),
+        createMockPlayer('b1', 'Bench Flex', ['Defence', 'Midfield'], {
+          positionPercentages: { Defence: 60, Midfield: 40 },
+          totalMinutesPlayed: 340,
+        }),
+        createMockPlayer('b2', 'Bench Mid', ['Midfield', 'Attack'], {
+          positionPercentages: { Midfield: 75, Attack: 25 },
+          totalMinutesPlayed: 350,
+        }),
+        createMockPlayer('b3', 'Bench Att', ['Attack', 'Midfield'], {
+          positionPercentages: { Attack: 70, Midfield: 30 },
+          totalMinutesPlayed: 360,
+        }),
+      ];
+
+      const settings = createMockSettings({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 10,
+        matchPeriodCount: 1,
+        periodDurationMinutes: 50,
+        midPeriodSubIntervalMinutes: 8,
+        defaultFormation: '2-3-1',
+        targetGameTimePercent: 50,
+      });
+
+      const fixture = createMockFixture({
+        pitchPlayerCount: 7,
+        matchdaySquadCap: 10,
+        matchPeriodCount: 1,
+        periodDurationMinutes: 50,
+        midPeriodSubIntervalMinutes: 8,
+        formation: '2-3-1',
+      });
+
+      const squad = generateFairRotation(fixture, players, settings);
+      assert.ok(squad.plannedInGameSubs && squad.plannedInGameSubs.length >= 6);
+
+      // Simulate minute-by-minute positions for Xavi
+      const xaviPosMinutes: Record<BroadPosition, number> = { Goalkeeper: 0, Defence: 0, Midfield: 0, Attack: 0 };
+      const p1 = squad.lineupsByPeriod[0];
+      const onPitch = new Map<string, string>(p1.onPitch.map((op) => [op.playerId, op.position]));
+      const subs = [...(squad.plannedInGameSubs || [])].sort((a, b) => a.targetMinute - b.targetMinute);
+
+      let prevMin = 0;
+      for (const s of subs) {
+        const dt = Math.max(0, s.targetMinute - prevMin);
+        const xPos = onPitch.get('xavi');
+        if (xPos) xaviPosMinutes[positionToBroad(xPos)] += dt;
+        prevMin = s.targetMinute;
+
+        onPitch.delete(s.playerOutId);
+        onPitch.set(s.playerInId, s.position);
+      }
+      const rem = Math.max(0, 50 - prevMin);
+      const xPosEnd = onPitch.get('xavi');
+      if (xPosEnd) xaviPosMinutes[positionToBroad(xPosEnd)] += rem;
+
+      assert.ok(
+        xaviPosMinutes.Defence > xaviPosMinutes.Midfield,
+        `Xavi should have more Defence mins (${xaviPosMinutes.Defence}) than Midfield mins (${xaviPosMinutes.Midfield})`
+      );
+      assert.ok(
+        xaviPosMinutes.Midfield >= 8,
+        `Xavi should receive Midfield rolling stint(s) (got ${xaviPosMinutes.Midfield}m)`
+      );
+      assert.equal(xaviPosMinutes.Attack, 0, 'Xavi should never be placed in Attack');
+      assert.equal(xaviPosMinutes.Goalkeeper, 0, 'Xavi should never be placed in Goalkeeper');
+
+      const stats = calculateMatchStats(squad, players, settings, undefined, fixture);
+      stats.forEach((st) => {
+        assert.equal(st.meetsTarget, true, `${st.player.name} should meet fair play target`);
+      });
+    });
+
+    it('uses positional percentages and deficit tracking in findBestOutgoingPitchPlayer and generateSuggestedSubstitutions', () => {
+      const xavi = createMockPlayer('xavi', 'Xavi', ['Defence', 'Midfield'], {
+        positionPercentages: { Defence: 80, Midfield: 20 },
+      });
+      const defPitch = createMockPlayer('d1', 'Dan', ['Defence']);
+      const midPitch = createMockPlayer('m1', 'Mike', ['Midfield']);
+
+      const onPitchOutfield: InMatchTracker[] = [
+        {
+          playerId: 'd1',
+          player: defPitch,
+          minutesThisMatch: 20,
+          timesSubbedOn: 0,
+          hasPlayedThisMatch: true,
+          isOnPitch: true,
+          currentPosition: 'CB',
+          stintMinutes: 20,
+        },
+        {
+          playerId: 'm1',
+          player: midPitch,
+          minutesThisMatch: 20,
+          timesSubbedOn: 0,
+          hasPlayedThisMatch: true,
+          isOnPitch: true,
+          currentPosition: 'CM',
+          stintMinutes: 20,
+        },
+      ];
+
+      // After playing 20m in Defence and 0m in Midfield, findBestOutgoingPitchPlayer should pick Midfield
+      const matchAfterDef = findBestOutgoingPitchPlayer(
+        xavi,
+        onPitchOutfield,
+        new Set(),
+        false,
+        { Defence: 20, Midfield: 0 },
+        10
+      );
+      assert.ok(matchAfterDef);
+      assert.equal(matchAfterDef.targetCategory, 'Midfield');
+      assert.equal(matchAfterDef.outgoing.playerId, 'm1');
+
+      // Now test full generateSuggestedSubstitutions with Xavi starting in Defence and rotating with bench
+      const squadPlayers: Player[] = [
+        createMockPlayer('gk1', 'Sam GK', ['Goalkeeper'], { isFixedPosition: true, fixedPosition: 'GK' }),
+        xavi,
+        createMockPlayer('d2', 'Dean LB', ['Defence']),
+        createMockPlayer('m1', 'Mike CM', ['Midfield']),
+        createMockPlayer('m2', 'Milo LM', ['Midfield']),
+        createMockPlayer('m3', 'Mason RM', ['Midfield']),
+        createMockPlayer('a1', 'Adam ST', ['Attack']),
+        createMockPlayer('b1', 'Bob Utility', ['Defence', 'Midfield'], {
+          positionPercentages: { Defence: 50, Midfield: 50 },
+        }),
+      ];
+
+      const fixture = createMockFixture({
+        matchPeriodCount: 2,
+        periodDurationMinutes: 25,
+        matchSquad: {
+          fixtureId: 'fix-pct-suggest',
+          manualOverrides: false,
+          selectedPlayerIds: squadPlayers.map((p) => p.id),
+          restedPlayerIds: [],
+          lineupsByPeriod: [
+            {
+              period: 1,
+              onPitch: [
+                { playerId: 'gk1', position: 'GK' },
+                { playerId: 'xavi', position: 'CB' },
+                { playerId: 'd2', position: 'LB' },
+                { playerId: 'm1', position: 'CM' },
+                { playerId: 'm2', position: 'LM' },
+                { playerId: 'm3', position: 'RM' },
+                { playerId: 'a1', position: 'ST' },
+              ],
+              subs: ['b1'],
+            },
+            {
+              period: 2,
+              onPitch: [
+                { playerId: 'gk1', position: 'GK' },
+                { playerId: 'xavi', position: 'CB' },
+                { playerId: 'd2', position: 'LB' },
+                { playerId: 'm1', position: 'CM' },
+                { playerId: 'm2', position: 'LM' },
+                { playerId: 'm3', position: 'RM' },
+                { playerId: 'a1', position: 'ST' },
+              ],
+              subs: ['b1'],
+            },
+          ],
+        },
+      });
+
+      const settings = createMockSettings({ matchPeriodCount: 2, periodDurationMinutes: 25 });
+      const plans = generateSuggestedSubstitutions(fixture, squadPlayers, settings, 10, {
+        ensureEveryoneSubbedOnce: true,
+      });
+
+      assert.equal(plans.length, 3);
+      plans.forEach((plan) => {
+        const allIncoming = new Set(plan.windows.flatMap((w) => w.subChanges.map((c) => c.onPlayerId)));
+        assert.ok(allIncoming.has('b1'), `Unused sub b1 must come on in ${plan.strategyName}`);
+      });
+    });
+
+    it('respects positionPercentages when rebalancing remaining periods after an early departure', () => {
+      const players: Player[] = [
+        createMockPlayer('gk1', 'Sam GK', ['Goalkeeper'], { isFixedPosition: true, fixedPosition: 'GK' }),
+        createMockPlayer('xavi', 'Xavi Split', ['Defence', 'Midfield'], {
+          positionPercentages: { Defence: 80, Midfield: 20 },
+        }),
+        createMockPlayer('d2', 'Def Two', ['Defence']),
+        createMockPlayer('m1', 'Mid One', ['Midfield']),
+        createMockPlayer('m2', 'Mid Two', ['Midfield']),
+        createMockPlayer('m3', 'Mid Three', ['Midfield']),
+        createMockPlayer('a1', 'Att One', ['Attack']),
+        createMockPlayer('injured', 'Injured Player', ['Defence']),
+      ];
+
+      const fixture = createMockFixture({
+        matchPeriodCount: 3,
+        periodDurationMinutes: 15,
+        formation: '2-3-1',
+        matchSquad: {
+          fixtureId: 'fix-rebalance-pct',
+          manualOverrides: false,
+          selectedPlayerIds: players.map((p) => p.id),
+          restedPlayerIds: [],
+          lineupsByPeriod: [
+            {
+              period: 1,
+              onPitch: [
+                { playerId: 'gk1', position: 'GK' },
+                { playerId: 'xavi', position: 'CB' },
+                { playerId: 'injured', position: 'LB' },
+                { playerId: 'm1', position: 'CM' },
+                { playerId: 'm2', position: 'LM' },
+                { playerId: 'm3', position: 'RM' },
+                { playerId: 'a1', position: 'ST' },
+              ],
+              subs: ['d2'],
+            },
+            {
+              period: 2,
+              onPitch: [
+                { playerId: 'gk1', position: 'GK' },
+                { playerId: 'xavi', position: 'CB' },
+                { playerId: 'd2', position: 'LB' },
+                { playerId: 'm1', position: 'CM' },
+                { playerId: 'm2', position: 'LM' },
+                { playerId: 'm3', position: 'RM' },
+                { playerId: 'a1', position: 'ST' },
+              ],
+              subs: ['injured'],
+            },
+            {
+              period: 3,
+              onPitch: [
+                { playerId: 'gk1', position: 'GK' },
+                { playerId: 'xavi', position: 'CB' },
+                { playerId: 'd2', position: 'LB' },
+                { playerId: 'm1', position: 'CM' },
+                { playerId: 'm2', position: 'LM' },
+                { playerId: 'm3', position: 'RM' },
+                { playerId: 'a1', position: 'ST' },
+              ],
+              subs: ['injured'],
+            },
+          ],
+        },
+      });
+
+      const settings = createMockSettings({ matchPeriodCount: 3, periodDurationMinutes: 15 });
+      const rebalanced = rebalanceRemainingPeriods(fixture, players, settings, 'injured', 1, 'd2');
+      assert.equal(rebalanced.lineupsByPeriod.length, 3);
+      const xaviPeriods = rebalanced.lineupsByPeriod.map((l) => l.onPitch.find((op) => op.playerId === 'xavi'));
+      assert.ok(xaviPeriods.every(Boolean), 'Xavi should remain on pitch across all 3 periods');
+      const xaviBroads = xaviPeriods.map((op) => positionToBroad(op!.position));
+      assert.ok(
+        xaviBroads.every((b) => b === 'Defence' || b === 'Midfield'),
+        'Xavi should only be placed in Defence or Midfield after rebalancing'
+      );
     });
   });
 

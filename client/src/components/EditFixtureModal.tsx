@@ -476,21 +476,34 @@ export const EditFixtureModal: React.FC<EditFixtureModalProps> = ({
                       <span>Match Periods</span>
                     </label>
                     <span className="text-[10px] text-slate-500 font-mono">
-                      Default: {settings.matchPeriodCount || 2} ({settings.matchPeriodCount === 2 ? 'Halves' : 'Periods'})
+                      Default: {settings.matchPeriodCount || 2} ({settings.matchPeriodCount === 1 ? 'Whole Match' : settings.matchPeriodCount === 2 ? 'Halves' : 'Periods'})
                     </span>
                   </div>
                   <select
                     value={matchPeriodCount}
-                    onChange={(e) => setMatchPeriodCount(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMatchPeriodCount(val);
+                      if (val === '1') {
+                        setSubTimingMode('in_game_rolling');
+                        setPreserveLineupAcrossBreaks(true);
+                        const curDur = periodDurationMinutes ? parseFloat(periodDurationMinutes) : (settings.periodDurationMinutes || 25);
+                        const prevCount = matchPeriodCount ? parseInt(matchPeriodCount, 10) : (settings.matchPeriodCount || 2);
+                        if (prevCount > 1 && curDur <= 45) {
+                          setPeriodDurationMinutes(String(prevCount * curDur));
+                        }
+                      }
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-indigo-500 font-medium text-xs"
                   >
-                    <option value="">Default ({settings.matchPeriodCount === 2 ? '2 Halves' : `${settings.matchPeriodCount} Periods`})</option>
+                    <option value="">Default ({settings.matchPeriodCount === 1 ? '1 Period (Whole Match)' : settings.matchPeriodCount === 2 ? '2 Halves' : `${settings.matchPeriodCount} Periods`})</option>
+                    <option value="1">1 Period (Whole Match — Continuous Plan)</option>
                     <option value="2">2 Halves</option>
                     <option value="3">3 Periods</option>
                     <option value="4">4 Quarters</option>
                   </select>
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Number of periods for rotations.
+                    Number of periods for rotations (use 1 Period for a continuous whole-game sub plan).
                   </p>
                 </div>
 
@@ -499,7 +512,7 @@ export const EditFixtureModal: React.FC<EditFixtureModalProps> = ({
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-slate-400 font-semibold flex items-center gap-1 text-xs">
                       <Clock className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Period Duration (mins)</span>
+                      <span>{matchPeriodCount === '1' || (!matchPeriodCount && settings.matchPeriodCount === 1) ? 'Whole Match Duration (mins)' : 'Period Duration (mins)'}</span>
                     </label>
                     <span className="text-[10px] text-slate-500 font-mono">
                       Default: {settings.periodDurationMinutes || 25}m
@@ -509,7 +522,7 @@ export const EditFixtureModal: React.FC<EditFixtureModalProps> = ({
                     <input
                       type="number"
                       min={5}
-                      max={60}
+                      max={120}
                       step="any"
                       value={periodDurationMinutes}
                       onChange={(e) => setPeriodDurationMinutes(e.target.value)}

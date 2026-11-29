@@ -2,6 +2,76 @@
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-11-29
+
+### Added
+- **Position Priority Percentages (e.g. 80% Defence / 20% Midfield)** ([#45](https://github.com/rossdevereux/subshuffle/issues/45)):
+  - When a player plays more than one position, coaches can now set custom target time splits (such as **80% Defence / 20% Midfield** or **50% Attack / 50% Midfield**) right inside the player profile using 1-tap presets (`80/20`, `70/30`, `60/40`, `50/50`) or smooth sliders that automatically balance to **100%**.
+  - SubShuffle's auto-rotation and rolling substitution plans track where each player plays during the match and rotate stints toward their target positional split—while always protecting equal playing time for everyone first.
+  - Player cards and CSV squad exports/imports now display and preserve your players' positional percentage splits.
+- **Whole-Game Continuous Sub Plan (No Periods)**:
+  - Coaches can now remove halves/periods and run any fixture as a single **Whole Match Continuous Sub Plan** (in **Settings ⚙️**, **Edit Fixture**, or with one tap inside the **Live Match** console on web and mobile), scheduling rolling substitutions smoothly from kick-off to full-time.
+
+### Improved
+- **Streamlined Touchline Live Match Companion**:
+  - The mobile app is now a focused **Touchline Live Match Companion**, putting the pocket-safe match clock, background substitution alarms, live score counter, injury rebalancing, and 1-tap rolling substitutions front and centre on matchday, with 1-tap links on the **Web & Account** tab to open the full SubShuffle Web Planner for mid-week squad, holiday, and formation planning.
+
+### Fixed
+- **Seamless Half-Time Lineup Continuity**:
+  - Making substitutions during the first half now automatically carries your active on-pitch lineup and bench forward into the second half, so your team never resets or scrambles into a different set of players at half-time.
+
+## [1.12.5] - 2026-11-10
+
+### Added
+- **Account & Data Deletion (GDPR & Google Play Compliance)**:
+  - Added a dedicated, self-service **Delete Account & Personal Data** page at `https://subshuffle.com/delete-account` and in **Settings ⚙️** -> **Billing & Plan**.
+  - Coaches can now permanently delete their account, all teams, players, lineups, and match history directly from both the web app and mobile app (**Teams** -> **💬 Support & Account** -> **🗑️ Permanently Delete Account & All Data**).
+  - All personal data is wiped immediately from SubShuffle servers in full compliance with GDPR Right to Erasure and Google Play Store policies.
+
+## [1.12.4] - 2026-11-10
+
+### Added
+- **Public Terms & Conditions Page**:
+  - Added a dedicated, public **Terms & Conditions** page at `https://subshuffle.com/terms` defining grassroots coach safety boundaries, club sharing rules, and billing details.
+- **Google Play Store App Bundle & Privacy Policy**:
+  - SubShuffle releases now automatically compile `.aab` Android App Bundles ready for Google Play Internal & Closed Beta tracks.
+  - Added a dedicated, public **Privacy & GDPR Policy** page at `https://subshuffle.com/privacy` to meet Google Play Console and child safety requirements.
+
+## [1.12.3] - 2026-11-10
+
+### Added
+- **Custom Substitutions & Smoother Pitch Selection** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Added a dedicated **➕ Custom Sub** button on the Pitch view so you can plan custom minute-by-minute substitutions whenever you don't want to use the auto-interval scheduler.
+  - Added a **⚡ Sub Now (Custom)** button directly inside the Live Match screen to make instant in-game substitutions on the fly.
+  - Selecting a player on the pitch now displays a smooth floating card directly over the top of the pitch rather than pushing the pitch down and shifting the screen.
+- **Native 1-Tap Google Sign-In on Android** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - You can now tap **Continue with Google** right inside the app to sign in using the Google account already on your Android phone. No browser window, no redirects, and no passwords required.
+  - All existing teams, squads, and match schedules set up on the web remain fully synchronized.
+  - Release APKs are now signed with an official SubShuffle release certificate for Google Play security compliance.
+
+## [1.12.2] - 2026-11-08
+
+### Fixed
+- **Android app fixes** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Signing in with Google now brings you straight back into the app with your real teams loaded, instead of showing a "page could not be found" screen.
+  - The Sub Scheduler now opens properly and shows your suggested rolling substitutions instead of the recovery screen.
+  - The pitch now shows every player in their position (not just the keeper), and your substitutes appear on the bench — matching exactly what you see on the web app.
+
+## [1.12.1] - 2026-11-08
+
+### Added
+- **Full Native Mobile App Feature Parity & Account Sign-In** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Sign in to your SubShuffle account on mobile via Email & Password or 1-tap Google Browser Sign-In to load and manage all of your real teams, squads, and fixtures.
+  - Added full mobile support for creating/editing teams, sharing teams with assistant coaches, adding/editing players and holiday dates, CSV bulk squad import, creating/editing fixtures, server-powered fair rotations, the Rolling Substitution Scheduler, live match scoring & goal scorers, joint Players of the Match awards, and the Team Dashboard.
+- **Downloadable Android APK on GitHub Releases**:
+  - Every release and beta build now automatically compiles a standalone Android `.apk` (`subshuffle-v<version>.apk`) and attaches it directly to the GitHub Releases page and GitHub Actions artifacts for instant, zero-cost Android installation alongside Expo Over-The-Air (OTA) updates.
+
+## [1.12.0] - 2026-11-08
+
+### Added
+- **React Native (Expo) Mobile App with Pocket-Safe Background Match Alarms** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Added the native iOS & Android mobile app (`mobile/`) featuring a 2D SVG tactical pitch with haptic tap-to-swap rotations, High-Contrast Sunlight Mode, 1-tap WhatsApp/PDF match sheet exports, and OS-level background substitution & full-time whistle notifications that fire even when your phone is locked in your pocket.
+
 ## [1.11.0] - 2026-11-08
 
 ### Added

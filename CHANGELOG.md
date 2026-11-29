@@ -9,6 +9,125 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-11-29
+
+### Added
+- **Positional Priority Percentages (`80% / 20%` Time Splits)** ([#45](https://github.com/rossdevereux/subshuffle/issues/45)):
+  - Extended `Player` with `positionPercentages?: Partial<Record<BroadPosition, number>>` in [`packages/shared/src/types.ts`](packages/shared/src/types.ts), [`server/src/types.ts`](server/src/types.ts), and [`client/src/types.ts`](client/src/types.ts).
+  - Added interactive positional percentage sliders, `-5%`/`+5%` steppers, stacked split bar, and quick-preset selectors (`80/20`, `70/30`, `60/40`, `50/50`) with automatic `100%` balancing in [`PlayerFormModal.tsx`](client/src/components/squad/PlayerFormModal.tsx) and helper utilities in [`playerUtils.ts`](client/src/utils/playerUtils.ts).
+  - Updated [`SquadManager.tsx`](client/src/components/SquadManager.tsx) and [`CSVImportModal.tsx`](client/src/components/squad/CSVImportModal.tsx) to display positional percentage badges on player cards and preserve `PositionPercentages` in CSV export/import, with normalization in [`api.ts`](server/src/routes/api.ts).
+  - Enhanced [`rotationService.ts`](server/src/services/rotationService.ts) (`normalizePositionPercentages`, `getPositionPreferenceScore`, `generateFairRotation`, `buildPlannedInGameSubs`, `findBestOutgoingPitchPlayer`, `generateSuggestedSubstitutions`, `rebalanceRemainingPeriods`) to track in-match positional minutes and dynamically balance stints toward each player's target split while preserving Fair Play equal playing time, backed by new tests in [`rotationService.test.ts`](server/src/tests/rotationService.test.ts).
+- **Whole-Game Continuous Substitution Plan (`1 Period — Whole Match`)**:
+  - Added `1 Period (Whole Match — Continuous Sub Plan)` option in [`SettingsModal.tsx`](client/src/components/SettingsModal.tsx) and [`EditFixtureModal.tsx`](client/src/components/EditFixtureModal.tsx) (supporting match durations up to 120 minutes), along with a 1-click **`⚡ Whole Match Plan`** toggle in [`LiveMatchModal.tsx`](client/src/components/LiveMatchModal.tsx) and the mobile Touchline Console ([`mobile/app/(tabs)/index.tsx`](mobile/app/(tabs)/index.tsx), [`mobile/app/live-match.tsx`](mobile/app/live-match.tsx), `setWholeMatchMode` in [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx)).
+  - Enhanced [`rotationService.ts`](server/src/services/rotationService.ts) (`generateFairRotation`, `buildPlannedInGameSubs`, `reconcileMatchSquadPlannedSubs`, `generateWhatsAppAnnouncement`) to generate multi-window rolling substitutions across a single continuous whole-match period with full fair-play minute tracking and unit test coverage in [`rotationService.test.ts`](server/src/tests/rotationService.test.ts).
+- **Project Subagent Configuration (`.agents/agents/`)**:
+  - Configured five specialized subagent definitions in `.agents/agents/` to support parallel and domain-isolated engineering workflows across the monorepo:
+    - [`fullstack-specialist.md`](.agents/agents/fullstack-specialist.md): Web client (`client/`, `admin/`), Express/Firestore backend (`server/`), and shared algorithms (`packages/shared/`).
+    - [`mobile-specialist.md`](.agents/agents/mobile-specialist.md): Expo SDK 52 / React Native mobile app (`mobile/`), native Google Sign-In, and touchline Live Match console.
+    - [`qa-test-specialist.md`](.agents/agents/qa-test-specialist.md): Backend unit/integration test suites (`server/src/tests/`) and Playwright E2E testing across desktop, mobile, and tablet viewports (`e2e/`).
+    - [`release-docs-compliance-specialist.md`](.agents/agents/release-docs-compliance-specialist.md): Synchronous dual-changelog maintenance (`CHANGELOG.md`, `CHANGELOG.user.md`), `docs/USER_GUIDE.md` validation (`npm run lint:docs`), GDPR/COPPA compliance, and `beta`-to-`main` release gatekeeping.
+    - [`devops-integrations-specialist.md`](.agents/agents/devops-integrations-specialist.md): Google Cloud Run zero-idle-cost deployment, multi-site Firebase Hosting (`live` & `beta`), Firestore rules/TTL, Stripe Billing webhooks, and Jira Service Management integration.
+
+### Changed
+- **Focused Mobile Touchline Live Match Companion with Web Planner Handoff (`mobile/`)**:
+  - Unified the Pocket-Safe Period Clock, OS background substitution alarms, live scoreboard with goal scorer attribution, 1-tap scheduled and custom in-game substitutions, injury/call-off rebalancing, and read-only starting pitch/bench preview directly onto the main `Live Match` tab ([`mobile/app/(tabs)/index.tsx`](mobile/app/(tabs)/index.tsx)).
+  - Streamlined the bottom tab navigation ([`mobile/app/(tabs)/_layout.tsx`](mobile/app/(tabs)/_layout.tsx)) to two focused touchline tabs (`⏱️ Live Match` and `🌐 Web & Account`), hiding heavy pre-match planning routes (`matrix`, `squad`, `fixtures`, `dashboard`) behind [`WebPlannerHandoffScreen.tsx`](mobile/src/components/WebPlannerHandoffScreen.tsx).
+  - Added `openWebPlanner` in [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx) and redesigned [`mobile/app/(tabs)/teams.tsx`](mobile/app/(tabs)/teams.tsx) to hand off complex squad, fixture, holiday, formation, and season matrix management to the full SubShuffle Web Planner while retaining active team switching, support tickets, and Google Play compliant account deletion.
+
+### Fixed
+- **Second-Half / Cross-Period Lineup Continuity After Live Substitutions**:
+  - Fixed [`MatchdayContext.tsx`](client/src/context/MatchdayContext.tsx) (`executeLiveSubstitution`), [`LiveMatchModal.tsx`](client/src/components/LiveMatchModal.tsx) (`handleSelectPeriod`), and [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx) (`executePlannedSub`, `executeImmediateCustomSub`, `applySuggestedPlansToSchedule`) so live and scheduled substitutions executed in Period 1 automatically carry forward to unstarted subsequent periods (`Period 2+`), preventing the team from reverting or transitioning to a different set of players at half-time.
+
+## [1.12.5] - 2026-11-10
+
+### Added
+- **Self-Service Account & Data Erasure Page (`/delete-account`)**:
+  - Implemented public and in-app self-service account deletion page [`DeleteAccountPage.tsx`](client/src/pages/DeleteAccountPage.tsx) compliant with GDPR Right to Erasure and Google Play Account Deletion Policy.
+  - Requires explicit acknowledgement and double-confirmation ("DELETE" input entry) before triggering erasure to protect against accidental loss.
+  - Added public route `/delete-account` in [`router.tsx`](client/src/router.tsx) and linked in [`RootLayout.tsx`](client/src/RootLayout.tsx) footer and [`PrivacyPolicyPage.tsx`](client/src/pages/PrivacyPolicyPage.tsx) Section 5.
+  - Added Danger Zone in [`SettingsModal.tsx`](client/src/components/SettingsModal.tsx) under Billing & Plan tab directing coaches to account deletion.
+- **Backend Cascade Account Deletion API (`DELETE /api/account/me`)**:
+  - Created authenticated endpoint in [`routes/api.ts`](server/src/routes/api.ts) (with alias `DELETE /api/users/me`) executing complete cascade data purge:
+    - Identifies all teams owned by the requesting coach and purges them.
+    - Cascades erasure across all players, squad profiles, positions, and attendance records.
+    - Cascades erasure across all match fixtures, period lineups, rolling sub plans, scores, and post-match records.
+    - Removes user from `sharedWith`, `sharedMembers`, and `pendingInvites` across other teams.
+    - Purges user administration and onboarding records from database.
+    - Permanently deletes the user identity from Firebase Authentication via `getAuth().deleteUser(uid)`.
+  - Added comprehensive test suite [`accountDeletion.test.ts`](server/src/tests/accountDeletion.test.ts) covering cascade deletion, data isolation, and unauthorized access rejections.
+- **Mobile In-App Account Deletion Workflow**:
+  - Added `deleteAccount()` method to [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx) calling backend deletion endpoint and wiping local memory and persistent storage.
+  - Added **🗑️ Permanently Delete Account & All Data** destructive action in [`teams.tsx`](mobile/app/(tabs)/teams.tsx) with native double-confirmation alert dialog.
+
+## [1.12.4] - 2026-11-10
+
+### Added
+- **Dedicated Public Terms & Conditions Page (`/terms`)**:
+  - Added standalone [`TermsPage.tsx`](client/src/pages/TermsPage.tsx) accessible at `https://subshuffle.com/terms` (and `https://subshuffle-beta.web.app/terms`).
+  - Outlines coach responsibility and physical safety disclaimers, account and club sharing rules, subscription billing and VAT receipts, intellectual property, and English law jurisdiction.
+  - Linked directly in [`RootLayout.tsx`](client/src/RootLayout.tsx) footer alongside Privacy Policy and registered `/terms` route in [`router.tsx`](client/src/router.tsx).
+- **Google Play Store App Bundle (`.aab`) & Automated Release Artifacts**:
+  - Updated [`.github/workflows/mobile-eas.yml`](.github/workflows/mobile-eas.yml) to compile signed Android App Bundles (`subshuffle-v<version>.aab`) alongside release `.apk` binaries and attach both to GitHub Releases.
+  - Added auto-incrementing `versionCode` for Android builds in CI based on build run sequence.
+- **Dedicated Public Privacy Policy Page (`/privacy`)**:
+  - Added standalone [`PrivacyPolicyPage.tsx`](client/src/pages/PrivacyPolicyPage.tsx) compliant with Google Play Families & Child Safety Policies and UK GDPR.
+  - Linked directly in [`RootLayout.tsx`](client/src/RootLayout.tsx) footer and registered public route `/privacy` in [`router.tsx`](client/src/router.tsx).
+
+## [1.12.3] - 2026-11-10
+
+### Added
+- **Mobile Custom Substitution Builder & Pitch View Stability** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Added dedicated **➕ Custom Sub** action button and builder dialog on the Pitch tab, allowing coaches to configure and schedule exact custom substitutions for any minute without relying solely on auto-generated intervals.
+  - Added real-time **⚡ Sub Now (Custom)** dialog directly inside the Live Match touchline console to perform immediate live in-game tactical substitutions between pitch and bench players.
+  - Converted the player selection bar on the tactical pitch into a floating non-layout-shifting overlay (`floatingSelectedToolbar`), eliminating screen jumps and visual movement when selecting a player node.
+- **Android Native Google Account Sign-In (Credential Manager)** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Added native Google Sign-In via [`@react-native-google-signin/google-signin`](mobile/src/services/nativeGoogleSignIn.ts) using Android Credential Manager so coaches can sign in with one tap directly from their device's Google account picker without leaving the app or opening a browser.
+  - Implemented `mobileSignInWithGoogleIdToken` in [`mobileAuthService.ts`](mobile/src/services/mobileAuthService.ts) for secure token exchange with Firebase Identity Toolkit (`accounts:signInWithIdp`), preserving seamless sync with existing web accounts, teams, and fixtures.
+  - Kept the browser OAuth handoff button as an immediate touchline fallback if Google Play Services is unavailable on the device.
+- **Production Android Release Keystore & CI Signing Pipeline**:
+  - Generated dedicated 4096-bit RSA release signing keystore with SHA-1 / SHA-256 fingerprints registered on Firebase Android app `com.subshuffle.app` (`942396117037`).
+  - Added Expo config plugin [`withReleaseSigning.js`](mobile/plugins/withReleaseSigning.js) and configured GitHub Actions secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) in [`.github/workflows/mobile-eas.yml`](.github/workflows/mobile-eas.yml) to sign APK release artifacts securely.
+
+## [1.12.2] - 2026-11-08
+
+### Fixed
+- **Android: "Unmatched Route (`subshuffle:///auth`)" after Google sign-in** — added `mobile/app/auth.tsx` (consumes the OAuth handoff tokens via `completeDeepLinkSignIn` and redirects to the Pitch tab) and a `mobile/app/+not-found.tsx` catch-all redirect, both registered in `mobile/app/_layout.tsx`.
+- **Android: Sub Scheduler crashed into Recovery Mode (`Cannot read property 'length' of undefined`)** — `MobileMatchdayContext.tsx` now passes the server's multi-strategy `/suggested-subs` response (`windows[].subChanges[]`) through `normalizeSuggestedSubPlans`, and the scheduler modal in `mobile/app/(tabs)/index.tsx` guards against missing `swaps`.
+- **Android: Pitch showed "Empty" for all outfield players and an empty bench on real fixtures** — `@subshuffle/shared` `BUILT_IN_FORMATIONS` now mirrors all 12 server formations and slot codes (`DEF_L`, `MID_C`, `ATT`, …); `normalizeMatchSquad` maps server `PeriodLineup.subs` ↔ `bench` and `playerOutId`/`playerInId` ↔ `offPlayerId`/`onPlayerId`; the pitch view falls back to index matching so no on-pitch player is ever hidden.
+- Mobile fixture/squad/post-match saves and server responses are now normalized both ways (including `/stats` via `normalizeMatchPlayerStats` and post-match `custom_minutes` → `exact`), so edits made on the phone stay compatible with the web app.
+
+## [1.12.1] - 2026-11-08
+
+### Added
+- **Full Native Mobile App Feature Parity with Web (`mobile/`)** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Added [`mobileAuthService.ts`](mobile/src/services/mobileAuthService.ts) and [`MobileAuthScreen.tsx`](mobile/src/components/MobileAuthScreen.tsx) supporting Firebase Email/Password Sign-In, Account Registration, Password Reset, and 1-Tap Google/Browser OAuth Handoff (`subshuffle://auth` deep-link via [`RootLayout.tsx`](client/src/RootLayout.tsx)), with persistent on-device session storage and automatic JWT ID token refresh.
+  - Added [`MobileHeaderBar.tsx`](mobile/src/components/MobileHeaderBar.tsx) across all tabs for switching active teams and fixtures, syncing live Cloud Run data, and toggling High-Contrast Sunlight Mode.
+  - Upgraded [`PitchAndBenchScreen`](mobile/app/(tabs)/index.tsx) and [`RotationMatrixScreen`](mobile/app/(tabs)/matrix.tsx) with formation switching, goalkeeper/position locking (`PUT /api/fixtures/:id/fixed-positions`), match captain assignment (`PUT /api/fixtures/:id/captain`), Matchday Squad selection, Server Fair Rotation Engine (`POST /api/fixtures/:id/auto-rotate`), Rolling Substitution Scheduler (`GET /api/fixtures/:id/suggested-subs`), and Early Departure / Call-Off rebalancing (`POST /api/fixtures/:id/early-departure`).
+  - Upgraded [`SquadScreen`](mobile/app/(tabs)/squad.tsx) with full player CRUD (`POST/PUT/DELETE /api/players`), holiday/unavailable dates calendar management, and CSV bulk squad import (`POST /api/players/bulk`).
+  - Upgraded [`FixturesScreen`](mobile/app/(tabs)/fixtures.tsx) and [`LiveMatchScreen`](mobile/app/live-match.tsx) with full fixture CRUD (`POST/PUT/DELETE /api/fixtures`), live scoreboard + goal scorer attribution (`PUT /api/fixtures/:id/score`), multi-player **Joint Players of the Match** awards (`PUT /api/fixtures/:id/player-of-the-match`), and post-match minutes verification (`PUT /api/fixtures/:id/post-match`).
+  - Upgraded [`DashboardScreen`](mobile/app/(tabs)/dashboard.tsx) with Team Dashboard leaderboards (`GET /api/teams/:id/dashboard-summary`), Matchday Fair Play (`GET /api/fixtures/:id/stats`), and Season Fair Play charts, and added [`TeamsAndSettingsScreen`](mobile/app/(tabs)/teams.tsx) for multi-team management, assistant coach sharing (`POST /api/teams/:id/share`), team rules/seasons configuration, and in-app support tickets (`POST /api/support/tickets`).
+- **Automated Android APK Build & GitHub Release Artifact Attachment** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Enhanced [`.github/workflows/mobile-eas.yml`](.github/workflows/mobile-eas.yml) to automatically prebuild (`npx expo prebuild --platform android --no-install`) and compile a standalone `arm64-v8a` Android `.apk` (`./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --build-cache`) on `ubuntu-latest`, uploading `subshuffle-v<version>.apk` (or `subshuffle-v<version>-beta.apk` on `beta`) both as a GitHub Actions run artifact and directly onto GitHub Releases (`gh release upload` / `gh release create`).
+  - Linked [`mobile/app.json`](mobile/app.json) (`projectId: "eafdca34-5782-4c42-aa95-2c87f5768e21"`, `owner: "rossdevereuxs-team"`, `runtimeVersion`, `updates.url`, `icon`, `splash.image`, and `android.adaptiveIcon.foregroundImage`) with official SubShuffle icon/splash assets (`mobile/assets/`) and added `expo-updates` (`~0.27.4`) to [`mobile/package.json`](mobile/package.json).
+
+### Fixed
+- **Android Native Startup & Post-Login Crash Prevention (`mobile/`)** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Updated [`mobile/app/_layout.tsx`](mobile/app/_layout.tsx) so `<Stack>` remains permanently mounted across all auth states (rendering [`MobileAuthScreen`](mobile/src/components/MobileAuthScreen.tsx) as a full-screen overlay instead of unmounting/remounting `RNSScreenStack`), and added a root [`MobileErrorBoundary`](mobile/app/_layout.tsx) recovery card so unexpected render errors never force-close the Android app.
+  - Updated [`mobile/app.json`](mobile/app.json) to disable `newArchEnabled` (`false`) and set `updates.checkAutomatically: "NEVER"` so background `expo-updates` reloads do not interrupt or kill the Android activity seconds after launch.
+  - Removed Android `Notifications.setNotificationCategoryAsync` JWT storage and Hermes-unsafe `new URLSearchParams` calls from [`mobileAuthService.ts`](mobile/src/services/mobileAuthService.ts) and [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx), and made `Notifications.setNotificationHandler` initialize lazily inside [`matchNotificationService.ts`](mobile/src/services/matchNotificationService.ts).
+  - Added [`mobileDataNormalizer.ts`](mobile/src/services/mobileDataNormalizer.ts) and automated regression tests in [`mobileApp.test.ts`](server/src/tests/mobileApp.test.ts) (wired into [`.github/workflows/mobile-eas.yml`](.github/workflows/mobile-eas.yml)) to sanitize real Firestore team, player, fixture, and `TeamDashboardSummary` payloads when signing in.
+- **Mobile & Server CI Build Pipeline Alignment** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Aligned [`mobile/package.json`](mobile/package.json) `react` (`18.3.1`), `@types/react` (`~18.3.12`), and Expo Metro bundler dependencies (`expo-asset`, `expo-constants`, `expo-font`, `expo-splash-screen`, `expo-system-ui`, `query-string`) with `react-native@0.76.9` (Expo SDK 52) and added [`mobile/metro.config.js`](mobile/metro.config.js) so `:app:createBundleReleaseJsAndAssets` compiles the Hermes release bundle cleanly in [`.github/workflows/mobile-eas.yml`](.github/workflows/mobile-eas.yml).
+  - Updated [`server/tsconfig.json`](server/tsconfig.json) to exclude `src/tests/**/*` from the production `dist/` Docker compilation step so `docker build ./server` succeeds cleanly in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
+
+## [1.12.0] - 2026-11-08
+
+### Added
+- **React Native (Expo) Mobile App (`mobile/`) & Shared Domain Package (`packages/shared`)** ([#41](https://github.com/rossdevereux/subshuffle/issues/41)):
+  - Created [`packages/shared`](packages/shared/src/index.ts) (`@subshuffle/shared`) containing cross-platform TypeScript domain models (`types.ts`), built-in 5v5/7v7/9v9/11v11 tactical formation coordinates (`formations.ts`), `getFixturePotmIds`, and `formatWhatsAppMatchSummary`.
+  - Introduced the React Native (Expo Router) mobile application in [`mobile/`](mobile/app/_layout.tsx) with native bottom tabs (`Pitch & Bench`, `Matrix`, `Squad`, `Fixtures`, `Stats`), an interactive 2D SVG pitch (`react-native-svg`) with haptic tap-to-swap player rotations (`expo-haptics`), WhatsApp sharing (`expo-linking`), PDF match sheet export (`expo-print`), High-Contrast Sunlight Mode, and pocket-safe background substitution & period-end local notifications (`expo-notifications`) in [`matchNotificationService.ts`](mobile/src/services/matchNotificationService.ts).
+  - Configured [`mobile/app.json`](mobile/app.json) (`com.subshuffle.app`), [`mobile/eas.json`](mobile/eas.json) (`development`, `beta` APK, and `production` App Bundle / IPA profiles), and the automated GitHub Actions pipeline [`.github/workflows/mobile-eas.yml`](.github/workflows/mobile-eas.yml) (`eas update`, `eas build`, and `--auto-submit`), along with unit tests in [`sharedPackage.test.ts`](server/src/tests/sharedPackage.test.ts).
+
 ## [1.11.0] - 2026-11-08
 
 ### Added

@@ -102,6 +102,11 @@ export interface Player {
   name: string;
   squadNumber?: number;
   preferredPositions: BroadPosition[];
+  /**
+   * Optional target percentage split across preferredPositions (0-100, summing to 100).
+   * Example: { Defence: 80, Midfield: 20 }
+   */
+  positionPercentages?: Partial<Record<BroadPosition, number>>;
   specificPositions?: string[]; // e.g. ["Left Midfield", "Centre Back"]
   unavailableDates: string[]; // ISO 'YYYY-MM-DD'
   signOnDate?: string; // ISO 'YYYY-MM-DD' (date joined/registered)

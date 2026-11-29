@@ -143,6 +143,7 @@ interface MatchdayContextType {
   refreshData: () => Promise<void>;
   enterDemoMode: () => void;
   signOutUser: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   // Subscription & Paywall
   subscription: UserSubscription | null;
   trialDaysRemaining: number;
@@ -518,6 +519,27 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       search: () => ({}),
     });
   }, [navigate, currentUser]);
+
+  // Permanently delete user account and cascade erasure across all teams, players, fixtures, and auth
+  const deleteAccount = useCallback(async () => {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/account/me', {
+      method: 'DELETE',
+      headers,
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || errData.details || 'Failed to delete account');
+    }
+
+    try {
+      if (auth.currentUser) {
+        await auth.currentUser.delete().catch(() => {});
+      }
+    } catch (_) {}
+
+    await signOutUser();
+  }, [getAuthHeaders, signOutUser]);
 
   // Fetch teams list with offline cache and built-in demo fallback
   const refreshTeams = useCallback(async () => {
@@ -1974,6 +1996,11 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const newSubs = [...currentLineup.subs];
         newSubs[subIdx] = offPlayerId;
 
+        const offPlayer = players.find((p) => p.id === offPlayerId);
+        const onPlayer = players.find((p) => p.id === onPlayerId);
+        const offName = offPlayer?.name || 'Player';
+        const onName = onPlayer?.name || 'Player';
+
         const updatedLineups = [...currentSquad.lineupsByPeriod];
         updatedLineups[periodIdx] = {
           period: activePeriod,
@@ -1981,16 +2008,82 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           subs: newSubs,
         };
 
+        // Carry live substitution forward into unstarted subsequent periods so Period 2+ never resets back to stale starters
+        const shouldPreserveLineup = Boolean(
+          activeFixture.preserveLineupAcrossBreaks ??
+            settings.preserveLineupAcrossBreaks ??
+            ((activeFixture.subTimingMode || settings.subTimingMode) === 'in_game_rolling' ||
+              (currentSquad.plannedInGameSubs && currentSquad.plannedInGameSubs.length > 0))
+        );
+
+        let updatedPlannedSubs = currentSquad.plannedInGameSubs
+          ? currentSquad.plannedInGameSubs.map((s) => ({ ...s }))
+          : undefined;
+
+        for (let i = periodIdx + 1; i < updatedLineups.length; i++) {
+          const futureLineup = updatedLineups[i];
+          const futureElapsed =
+            activeFixture.liveMatchState?.periodTimers?.[futureLineup.period]?.elapsedSeconds || 0;
+          if (futureElapsed > 0) continue;
+
+          const fPitchIdx = futureLineup.onPitch.findIndex((p) => p.playerId === offPlayerId);
+          const fSubIdx = futureLineup.subs.findIndex((id) => id === onPlayerId);
+
+          if (fPitchIdx !== -1 && fSubIdx !== -1) {
+            const fOnPitch = [...futureLineup.onPitch];
+            fOnPitch[fPitchIdx] = {
+              playerId: onPlayerId,
+              position: assignedPos || fOnPitch[fPitchIdx].position,
+            };
+            const fSubs = [...futureLineup.subs];
+            fSubs[fSubIdx] = offPlayerId;
+
+            updatedLineups[i] = {
+              ...futureLineup,
+              onPitch: fOnPitch,
+              subs: fSubs,
+            };
+
+            if (updatedPlannedSubs) {
+              updatedPlannedSubs = updatedPlannedSubs.map((s) => {
+                if (s.period !== futureLineup.period) return s;
+                if (s.playerInId === onPlayerId && s.playerOutId !== offPlayerId) {
+                  return {
+                    ...s,
+                    playerInId: offPlayerId,
+                    playerInName: offName,
+                  };
+                }
+                if (s.playerOutId === offPlayerId && s.playerInId !== onPlayerId) {
+                  return {
+                    ...s,
+                    playerOutId: onPlayerId,
+                    playerOutName: onName,
+                  };
+                }
+                return s;
+              });
+            }
+          } else if (shouldPreserveLineup) {
+            const alreadyHasOnPlayerOnPitch = futureLineup.onPitch.some(
+              (p) => p.playerId === onPlayerId
+            );
+            if (!alreadyHasOnPlayerOnPitch) {
+              updatedLineups[i] = {
+                ...futureLineup,
+                onPitch: newOnPitch.map((op) => ({ ...op })),
+                subs: [...newSubs],
+              };
+            }
+          }
+        }
+
         const updatedSquad: MatchSquad = {
           ...currentSquad,
           manualOverrides: true,
           lineupsByPeriod: updatedLineups,
+          ...(updatedPlannedSubs ? { plannedInGameSubs: updatedPlannedSubs } : {}),
         };
-
-        const offPlayer = players.find((p) => p.id === offPlayerId);
-        const onPlayer = players.find((p) => p.id === onPlayerId);
-        const offName = offPlayer?.name || 'Player';
-        const onName = onPlayer?.name || 'Player';
 
         const currentLive = activeFixture.liveMatchState;
         let currentElapsed = currentLive?.elapsedSeconds || 0;
@@ -2514,6 +2607,7 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         refreshData,
         enterDemoMode,
         signOutUser,
+        deleteAccount,
         subscription,
         trialDaysRemaining,
         isSubscriptionActive,

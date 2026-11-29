@@ -26,3 +26,13 @@ Whenever you add a feature, update workflows, change settings, or modify UI inte
 - **You MUST update [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md)** to reflect the changes in a clear, coach-friendly tone for grassroots volunteers.
 - Run `npm run lint:docs` to verify internal anchor links and ensure all required core topic sections remain intact.
 
+## Configured Project Subagents (`.agents/agents/`)
+
+Delegate domain-specific tasks to the specialized subagents configured in [`.agents/agents/`](.agents/agents/):
+- **`fullstack-specialist`** ([`fullstack-specialist.md`](.agents/agents/fullstack-specialist.md)): React 19 web client (`client/`, `admin/`), Express/Firestore & in-memory mock backend (`server/`), and shared rotation algorithms (`packages/shared/`).
+- **`mobile-specialist`** ([`mobile-specialist.md`](.agents/agents/mobile-specialist.md)): Expo / React Native mobile application (`mobile/`), native Google Sign-In, and touchline Live Match workflows.
+- **`qa-test-specialist`** ([`qa-test-specialist.md`](.agents/agents/qa-test-specialist.md)): Server unit/integration tests (`npm test`), Playwright E2E suites across desktop/mobile/tablet (`npm run test:e2e`), and build/type verification.
+- **`release-docs-compliance-specialist`** ([`release-docs-compliance-specialist.md`](.agents/agents/release-docs-compliance-specialist.md)): Dual-changelog sync (`CHANGELOG.md` & `CHANGELOG.user.md`), `docs/USER_GUIDE.md` updates (`npm run lint:docs`), GDPR/Google Play compliance, and `beta` staging branch gatekeeping.
+- **`devops-integrations-specialist`** ([`devops-integrations-specialist.md`](.agents/agents/devops-integrations-specialist.md)): Cloud Run zero-idle-cost hosting, Firebase multi-site rewrites (`live` & `beta`), `firestore.rules`, Stripe Billing webhooks, Jira Service Management support desk, and GitHub Actions CI/CD.
+
+
