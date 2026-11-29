@@ -2,7 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Timestamp } from '@google-cloud/firestore';
 import { StorageManager, calculatePaymentExpireDate } from '../db/storage.js';
-import { processStripeWebhookEvent } from '../routes/billing.js';
+import {
+  processStripeWebhookEvent,
+  syncBillingHistoryFromStripe,
+} from '../routes/billing.js';
 
 /**
  * In-memory Mock Firestore supporting subcollections (`users/{uid}/payments`)
@@ -298,6 +301,228 @@ describe('Resilient Stripe Webhooks, Payment Ledger & 24-Month TTL Suite (Issue 
     assert.strictEqual(history.length, 2);
     assert.strictEqual(history[0].id, 'in_newer');
     assert.strictEqual(history[1].id, 'in_older');
+  });
+
+  it('resolves invoice.payment_succeeded via parent.subscription_details metadata & Stripe customer/auth fallback', async () => {
+    const mockFirestore = new MockBillingFirestore();
+    const storage = new StorageManager(mockFirestore);
+
+    // Pre-existing user created via placeholder email without stripeCustomerId
+    await storage.getUserSubscription('coach_nov24');
+
+    const mockStripeClient: any = {
+      subscriptions: {
+        retrieve: async (subId: string) => ({
+          id: subId,
+          customer: 'cus_nov24',
+          metadata: { uid: 'coach_nov24', plan: 'coach_monthly' },
+        }),
+      },
+      customers: {
+        retrieve: async (cusId: string) => ({
+          id: cusId,
+          email: 'ross@grassroots.local',
+          metadata: {},
+        }),
+      },
+      invoices: {
+        retrieve: async (invoiceId: string) => ({
+          id: invoiceId,
+          customer: 'cus_nov24',
+          subscription: 'sub_nov24',
+          amount_paid: 150,
+          currency: 'gbp',
+          customer_email: 'ross@grassroots.local',
+          hosted_invoice_url: 'https://invoice.stripe.com/i/in_nov24',
+          invoice_pdf: 'https://pay.stripe.com/invoice/in_nov24/pdf',
+          created: Math.floor(new Date('2026-11-24T09:15:00.000Z').getTime() / 1000),
+          payment_intent: {
+            payment_method: {
+              card: { brand: 'visa', last4: '1234' },
+            },
+          },
+          lines: { data: [{ description: 'SubShuffle Coach Monthly' }] },
+        }),
+      },
+    };
+
+    const event: any = {
+      id: 'evt_nov24_parent_meta',
+      type: 'invoice.payment_succeeded',
+      created: Math.floor(new Date('2026-11-24T09:15:00.000Z').getTime() / 1000),
+      data: {
+        object: {
+          id: 'in_nov24',
+          customer: 'cus_nov24',
+          customer_email: 'ross@grassroots.local',
+          amount_paid: 150,
+          currency: 'gbp',
+          parent: {
+            subscription_details: {
+              subscription: 'sub_nov24',
+              metadata: {
+                uid: 'coach_nov24',
+                plan: 'coach_monthly',
+              },
+            },
+          },
+          lines: { data: [{ description: 'SubShuffle Coach Monthly' }] },
+        },
+      },
+    };
+
+    const result = await processStripeWebhookEvent(event, {
+      storageInstance: storage,
+      stripeClient: mockStripeClient,
+    });
+
+    assert.strictEqual(result.received, true);
+    assert.strictEqual(result.unresolvedUser, undefined);
+    assert.strictEqual(result.paymentRecorded?.id, 'in_nov24');
+    assert.strictEqual(result.paymentRecorded?.paymentMethod.brand, 'visa');
+    assert.strictEqual(result.paymentRecorded?.paymentMethod.last4, '1234');
+
+    const payments = await storage.getUserPayments('coach_nov24', 24);
+    assert.strictEqual(payments.length, 1);
+    assert.strictEqual(payments[0].id, 'in_nov24');
+
+    // Placeholder email should also be healed to real customer email
+    const updatedUser = await storage.getAdminUserByUid('coach_nov24');
+    assert.strictEqual(updatedUser?.email, 'ross@grassroots.local');
+  });
+
+  it('does not mark unresolved invoice webhooks as processed so Stripe can retry', async () => {
+    const mockFirestore = new MockBillingFirestore();
+    const storage = new StorageManager(mockFirestore);
+
+    const unresolvedEvent: any = {
+      id: 'evt_unresolved_invoice_1',
+      type: 'invoice.payment_succeeded',
+      created: Math.floor(new Date('2026-11-24T09:15:00.000Z').getTime() / 1000),
+      data: {
+        object: {
+          id: 'in_unresolved_1',
+          customer: 'cus_missing_1',
+          customer_email: 'nobody@grassroots.local',
+          amount_paid: 150,
+          currency: 'gbp',
+        },
+      },
+    };
+
+    const result = await processStripeWebhookEvent(unresolvedEvent, {
+      storageInstance: storage,
+      stripeClient: null,
+      authUserLookup: async () => null,
+    });
+
+    assert.strictEqual(result.received, false);
+    assert.strictEqual(result.unresolvedUser, true);
+
+    const eventDoc = await mockFirestore
+      .collection('stripe_events')
+      .doc('evt_unresolved_invoice_1')
+      .get();
+    assert.strictEqual(eventDoc.exists, false);
+  });
+
+  it('backfills checkout.session.completed invoice and GET /history historical Stripe invoices', async () => {
+    const mockFirestore = new MockBillingFirestore();
+    const storage = new StorageManager(mockFirestore);
+
+    await storage.upsertAdminUser({
+      uid: 'coach_backfill_1',
+      email: 'backfill@grassroots.local',
+      role: 'coach',
+    });
+
+    const mockStripeClient: any = {
+      customers: {
+        list: async ({ email }: { email: string }) => ({
+          data: email === 'backfill@grassroots.local' ? [{ id: 'cus_backfill_1' }] : [],
+        }),
+      },
+      invoices: {
+        retrieve: async (invoiceId: string) => ({
+          id: invoiceId,
+          customer: 'cus_backfill_1',
+          subscription: 'sub_backfill_1',
+          status: 'paid',
+          amount_paid: 1500,
+          currency: 'gbp',
+          customer_email: 'backfill@grassroots.local',
+          hosted_invoice_url: 'https://invoice.stripe.com/i/in_checkout_1',
+          invoice_pdf: 'https://pay.stripe.com/invoice/in_checkout_1/pdf',
+          created: Math.floor(new Date('2026-11-24T12:00:00.000Z').getTime() / 1000),
+          payment_method_details: { card: { brand: 'visa', last4: '4242' } },
+          lines: { data: [{ description: 'SubShuffle Coach Annual' }] },
+        }),
+        list: async ({ customer }: { customer: string }) => ({
+          data:
+            customer === 'cus_backfill_1'
+              ? [
+                  {
+                    id: 'in_hist_nov24',
+                    customer: 'cus_backfill_1',
+                    status: 'paid',
+                    amount_paid: 150,
+                    currency: 'gbp',
+                    customer_email: 'backfill@grassroots.local',
+                    hosted_invoice_url: 'https://invoice.stripe.com/i/in_hist_nov24',
+                    invoice_pdf: 'https://pay.stripe.com/invoice/in_hist_nov24/pdf',
+                    status_transitions: {
+                      paid_at: Math.floor(new Date('2026-11-24T08:00:00.000Z').getTime() / 1000),
+                    },
+                    payment_intent: {
+                      payment_method: { card: { brand: 'mastercard', last4: '9999' } },
+                    },
+                    lines: { data: [{ description: 'SubShuffle Coach Monthly' }] },
+                  },
+                ]
+              : [],
+        }),
+      },
+    };
+
+    // 1. Checkout session with session.invoice backfills the initial payment immediately
+    const checkoutResult = await processStripeWebhookEvent(
+      {
+        id: 'evt_checkout_with_inv',
+        type: 'checkout.session.completed',
+        created: Math.floor(new Date('2026-11-25T10:00:00.000Z').getTime() / 1000),
+        data: {
+          object: {
+            id: 'cs_backfill_1',
+            client_reference_id: 'coach_backfill_1',
+            customer: 'cus_backfill_1',
+            subscription: 'sub_backfill_1',
+            invoice: 'in_checkout_1',
+            customer_email: 'backfill@grassroots.local',
+            metadata: { uid: 'coach_backfill_1', plan: 'coach_annual' },
+          },
+        },
+      } as any,
+      {
+        storageInstance: storage,
+        stripeClient: mockStripeClient,
+      }
+    );
+
+    assert.strictEqual(checkoutResult.paymentRecorded?.id, 'in_checkout_1');
+
+    // 2. Force sync via syncBillingHistoryFromStripe discovers older Nov 24 Stripe invoice
+    const syncedPayments = await syncBillingHistoryFromStripe({
+      uid: 'coach_backfill_1',
+      email: 'backfill@grassroots.local',
+      storageInstance: storage,
+      stripeClient: mockStripeClient,
+      force: true,
+    });
+
+    assert.strictEqual(syncedPayments.length, 2);
+    assert.strictEqual(syncedPayments[0].id, 'in_checkout_1');
+    assert.strictEqual(syncedPayments[1].id, 'in_hist_nov24');
+    assert.strictEqual(syncedPayments[1].paymentMethod.last4, '9999');
   });
 });
 
