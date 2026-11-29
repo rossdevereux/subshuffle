@@ -78,6 +78,13 @@ export async function resolveFirebaseApiKey(apiBaseUrl: string): Promise<string>
     return cachedFirebaseApiKey;
   }
 
+  const isDevRuntime = typeof __DEV__ !== 'undefined' && __DEV__;
+  if (!isDevRuntime) {
+    throw new Error(
+      'Missing EXPO_PUBLIC_FIREBASE_API_KEY configuration in production build.'
+    );
+  }
+
   try {
     const htmlRes = await fetch(apiBaseUrl);
     const html = await htmlRes.text();

@@ -1,5 +1,10 @@
+import crypto from 'node:crypto';
 import { Router, Response } from 'express';
 import { requireAuth, requireSuperAdmin, AuthenticatedRequest } from '../middleware/auth.js';
+import {
+  buildErrorPayload,
+  stripProdErrorDetailsMiddleware,
+} from '../middleware/securityHeaders.js';
 import {
   setCustomUserRole,
   setUserSubscriptionClaims,
@@ -16,6 +21,8 @@ import {
 } from '../types.js';
 
 const router = Router();
+
+router.use(stripProdErrorDetailsMiddleware);
 
 // Firewall all /api/admin routes: require valid Firebase Auth token AND single-owner Super-Admin identity
 router.use(requireAuth, requireSuperAdmin);
@@ -189,7 +196,7 @@ router.post(['/users', '/users/invite'], async (req: AuthenticatedRequest, res: 
     }
 
     const assignedRole: UserRole = role && ['owner', 'coach', 'viewer'].includes(role) ? role : 'coach';
-    const newUid = `user_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const newUid = `user_${crypto.randomUUID()}`;
 
     await setCustomUserRole(newUid, assignedRole);
     const createdUser = await storage.upsertAdminUser({

@@ -1670,6 +1670,17 @@ export class StorageManager {
           }
         }
 
+        // Delete user payment ledger subcollection docs before deleting user doc
+        const paymentsCol = this.firestoreInstance.collection('users').doc(uid).collection('payments');
+        const paySnap = await paymentsCol.get().catch(() => ({ docs: [] }));
+        for (const doc of paySnap.docs) {
+          if (doc?.ref?.delete) {
+            await doc.ref.delete().catch(() => {});
+          } else if (doc?.id) {
+            await paymentsCol.doc(doc.id).delete().catch(() => {});
+          }
+        }
+
         // Delete adminUsers and users documents
         await this.firestoreInstance.collection('adminUsers').doc(uid).delete().catch(() => {});
         await this.firestoreInstance.collection('users').doc(uid).delete().catch(() => {});

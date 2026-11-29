@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Medium, Low & Dependency Supply-Chain Security Hardening** ([#49](https://github.com/rossdevereux/subshuffle/issues/49)):
+  - Added [`securityHeaders.ts`](server/src/middleware/securityHeaders.ts) (`isAllowedCorsOrigin`, `securityHeadersMiddleware`, `stripProdErrorDetailsMiddleware`) and updated [`server/src/index.ts`](server/src/index.ts) + [`firebase.json`](firebase.json) to enforce origin-allowlisted CORS, `1mb` JSON limits, disabled `X-Powered-By`, HSTS, `Permissions-Policy`, `Content-Security-Policy` headers across all hosting targets, and stripped `details` from 4xx/5xx error payloads in production.
+  - Hardened [`support.ts`](server/src/routes/support.ts) with `MAX_SUMMARY_LENGTH` (`200`), `MAX_DESCRIPTION_LENGTH` (`5000`), control-character sanitization (`stripControlChars`), bounded diagnostic telemetry fields, per-UID/IP sliding-window rate limiting (`429`), and production upstream error masking.
+  - Completed GDPR erasure in [`StorageManager.deleteUserAccount`](server/src/db/storage.ts) to delete Firestore `users/{uid}/payments/*` subcollections, added Stripe subscription cancellation on `DELETE /api/account/me` in [`api.ts`](server/src/routes/api.ts), added `maskEmailForLog` in [`billing.ts`](server/src/routes/billing.ts), gated Stripe customer email lookup on verified emails (`emailVerified`), and switched entity ID generation across [`api.ts`](server/src/routes/api.ts) and [`admin.ts`](server/src/routes/admin.ts) to `crypto.randomUUID()`.
+  - Gated client/admin dev mock tokens and role overrides behind `import.meta.env.DEV` across [`firebase.ts`](client/src/firebase.ts), [`MatchdayContext.tsx`](client/src/context/MatchdayContext.tsx), [`PaywallModal.tsx`](client/src/components/PaywallModal.tsx), [`OnboardingContext.tsx`](client/src/components/onboarding/OnboardingContext.tsx), [`SupportTicketModal.tsx`](client/src/components/support/SupportTicketModal.tsx), [`adminApi.ts`](client/src/utils/adminApi.ts), [`dashboardApi.ts`](client/src/utils/dashboardApi.ts), [`admin/src/adminApi.ts`](admin/src/adminApi.ts), and [`admin/src/App.tsx`](admin/src/App.tsx), plus `__DEV__`-gated mobile Firebase key fallback in [`mobileAuthService.ts`](mobile/src/services/mobileAuthService.ts).
+  - Untracked runtime [`store.json`](server/data/store.json) from Git via `.gitignore` and [`server/.dockerignore`](server/.dockerignore), applied non-breaking `npm audit fix` updates (resolving `body-parser`, `fast-xml-parser`, `qs`, `seroval`, and `vite` advisories), and expanded [`securityHardening.test.ts`](server/src/tests/securityHardening.test.ts).
+
 ## [1.13.3] - 2026-11-29
 
 ### Security

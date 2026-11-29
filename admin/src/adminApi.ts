@@ -58,15 +58,21 @@ async function buildHeaders(devOverrideEmail?: string): Promise<Record<string, s
     };
   }
 
-  const savedDevEmail =
-    devOverrideEmail || localStorage.getItem('subshuffle_superadmin_dev_email') || '';
+  if (import.meta.env.DEV) {
+    const savedDevEmail =
+      devOverrideEmail || localStorage.getItem('subshuffle_superadmin_dev_email') || '';
+
+    return {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer mock-owner-token',
+      'x-user-id': 'super-admin-uid',
+      'x-user-email': savedDevEmail || 'admin@therovers.local',
+      'x-user-role': 'owner',
+    };
+  }
 
   return {
     'Content-Type': 'application/json',
-    Authorization: 'Bearer mock-owner-token',
-    'x-user-id': 'super-admin-uid',
-    'x-user-email': savedDevEmail || 'admin@therovers.local',
-    'x-user-role': 'owner',
   };
 }
 

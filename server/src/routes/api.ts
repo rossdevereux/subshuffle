@@ -1,6 +1,12 @@
+import crypto from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import { getAuth } from 'firebase-admin/auth';
 import { storage } from '../db/storage.js';
+import { getStripeClient } from './billing.js';
+import {
+  buildErrorPayload,
+  stripProdErrorDetailsMiddleware,
+} from '../middleware/securityHeaders.js';
 import {
   generateFairRotation,
   calculateMatchStats,
@@ -36,6 +42,8 @@ import {
 } from '../types.js';
 
 const router = Router();
+
+router.use(stripProdErrorDetailsMiddleware);
 
 // Apply optionalAuth to all routes so req.user is populated if token is present
 router.use(optionalAuth);
@@ -144,7 +152,7 @@ router.post('/teams', requireActiveSubscription, async (req: AuthenticatedReques
     const userEmail = getVerifiedUserEmail(req) || req.user?.email || 'coach@therovers.local';
 
     const newTeam: Team = {
-      id: body.id || `team_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: body.id || `team_${crypto.randomUUID()}`,
       name: body.name.trim(),
       ageGroup: body.ageGroup || 'U10',
       ownerId: userId,
@@ -392,7 +400,7 @@ router.post('/teams/:id/formations', async (req: AuthenticatedRequest, res: Resp
     }
 
     const newFormation: Formation = {
-      id: formationData.id || `custom_${Date.now()}`,
+      id: formationData.id || `custom_${crypto.randomUUID()}`,
       name: formationData.name.trim(),
       teamSize: formationData.teamSize || team.settings.pitchPlayerCount,
       slots: formationData.slots,
@@ -482,7 +490,7 @@ router.post('/players', requireActiveSubscription, async (req: AuthenticatedRequ
     );
 
     const newPlayer: Player = {
-      id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: body.id || `p_${crypto.randomUUID()}`,
       teamId: body.teamId.trim(),
       name: body.name.trim(),
       squadNumber: body.squadNumber,
@@ -542,7 +550,7 @@ router.post('/players/bulk', requireActiveSubscription, async (req: Authenticate
         body.positionPercentages
       );
       return {
-        id: body.id || `p_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        id: body.id || `p_${crypto.randomUUID()}`,
         teamId: resolvedTeamId,
         name: (body.name || 'Unnamed Player').trim(),
         squadNumber: body.squadNumber,
@@ -768,7 +776,7 @@ router.post('/fixtures', requireActiveSubscription, async (req: AuthenticatedReq
       : [];
 
     const newFixture: Fixture = {
-      id: body.id || `fix_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: body.id || `fix_${crypto.randomUUID()}`,
       teamId: body.teamId.trim(),
       season: body.season || '2026/2027',
       date: body.date,
@@ -1202,7 +1210,7 @@ router.post('/fixtures/:id/early-departure', requireActiveSubscription, async (r
         : `🚨 EARLY DEPARTURE: ${departureEntry.playerName} departed match (${departureEntry.reason})`;
 
     const subLogEntry = {
-      id: `dep_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: `dep_${crypto.randomUUID()}`,
       minute: calcMatchMinute,
       time: timeFormatted,
       period: departurePeriod,
@@ -1361,7 +1369,7 @@ router.put('/fixtures/:id/score', async (req: AuthenticatedRequest, res: Respons
           }
         }
         validScorers.push({
-          id: s.id || `scorer_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          id: s.id || `scorer_${crypto.randomUUID()}`,
           playerId: s.playerId?.trim() || undefined,
           playerName: s.playerName?.trim() || undefined,
           team: s.team,
@@ -1720,10 +1728,29 @@ const handleAccountDeletion = async (req: AuthenticatedRequest, res: Response) =
       });
     }
 
-    // 1. Permanently delete all teams, squad players, match fixtures, lineups, and user records
+    // 1. Cancel any active/recurring Stripe subscription immediately before purging user records
+    let canceledStripeSubscriptionId: string | undefined;
+    try {
+      const existingUser = await storage.getAdminUserByUid(uid);
+      const sub = existingUser?.subscription;
+      const stripeSubId = sub?.stripeSubscriptionId;
+      const cancelableStatus =
+        sub?.status === 'active' || sub?.status === 'trialing' || sub?.status === 'past_due';
+      if (stripeSubId && cancelableStatus) {
+        const stripeClient = getStripeClient();
+        if (stripeClient?.subscriptions?.cancel) {
+          await stripeClient.subscriptions.cancel(stripeSubId);
+          canceledStripeSubscriptionId = stripeSubId;
+        }
+      }
+    } catch (stripeErr: any) {
+      console.warn(`Stripe subscription cancel notice during account deletion for ${uid}:`, stripeErr?.message || stripeErr);
+    }
+
+    // 2. Permanently delete all teams, squad players, match fixtures, lineups, and user records
     const details = await storage.deleteUserAccount(uid, email);
 
-    // 2. Delete user identity from Firebase Authentication
+    // 3. Delete user identity from Firebase Authentication
     try {
       await getAuth().deleteUser(uid);
     } catch (authErr: any) {
@@ -1734,7 +1761,10 @@ const handleAccountDeletion = async (req: AuthenticatedRequest, res: Response) =
     res.json({
       success: true,
       message: 'Account and all associated personal data have been permanently deleted.',
-      details,
+      details: {
+        ...details,
+        ...(canceledStripeSubscriptionId ? { canceledStripeSubscriptionId } : {}),
+      },
     });
   } catch (err: any) {
     console.error('Account deletion error:', err);

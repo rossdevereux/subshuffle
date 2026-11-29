@@ -137,6 +137,19 @@ function normalizePaidPlanTier(rawPlan: unknown): SubscriptionTier {
 }
 
 /**
+ * Masks email addresses in stdout/stderr logs to minimize PII exposure.
+ */
+export function maskEmailForLog(email?: string): string {
+  if (!email || typeof email !== 'string') return 'none';
+  const trimmed = email.trim();
+  const atIndex = trimmed.indexOf('@');
+  if (atIndex <= 0) return '***';
+  const local = trimmed.slice(0, atIndex);
+  const domain = trimmed.slice(atIndex + 1);
+  return `${local[0]}***@${domain}`;
+}
+
+/**
  * Maps a Stripe subscription status string to internal SubscriptionStatus.
  */
 export function mapStripeSubscriptionStatus(stripeStatus: string): SubscriptionStatus {
@@ -677,7 +690,7 @@ export async function processStripeWebhookEvent(
       if (!user) {
         unresolvedUser = true;
         console.error(
-          `❌ Stripe Webhook invoice.payment_succeeded (${invoice.id || event.id}): Unable to resolve user (customer=${customerId || 'none'}, subscription=${subscriptionId || 'none'}, email=${invoice.customer_email || 'none'}). Skipping stripe_events mark so Stripe retries.`
+          `❌ Stripe Webhook invoice.payment_succeeded (${invoice.id || event.id}): Unable to resolve user (customer=${customerId || 'none'}, subscription=${subscriptionId || 'none'}, email=${maskEmailForLog(invoice.customer_email as string)}). Skipping stripe_events mark so Stripe retries.`
         );
         break;
       }
@@ -748,7 +761,7 @@ export async function processStripeWebhookEvent(
       if (!user) {
         unresolvedUser = true;
         console.error(
-          `❌ Stripe Webhook invoice.payment_failed (${invoice.id || event.id}): Unable to resolve user (customer=${customerId || 'none'}, subscription=${subscriptionId || 'none'}, email=${invoice.customer_email || 'none'}). Skipping stripe_events mark so Stripe retries.`
+          `❌ Stripe Webhook invoice.payment_failed (${invoice.id || event.id}): Unable to resolve user (customer=${customerId || 'none'}, subscription=${subscriptionId || 'none'}, email=${maskEmailForLog(invoice.customer_email as string)}). Skipping stripe_events mark so Stripe retries.`
         );
         break;
       }
@@ -829,6 +842,7 @@ router.get('/subscription', requireAuth, async (req: AuthenticatedRequest, res: 
 export async function syncBillingHistoryFromStripe(options: {
   uid: string;
   email?: string;
+  emailVerified?: boolean;
   storageInstance?: StorageManager;
   stripeClient?: Stripe | null;
   force?: boolean;
@@ -842,7 +856,7 @@ export async function syncBillingHistoryFromStripe(options: {
   if ((payments.length === 0 || options.force) && stripeClient) {
     let customerId = sub?.stripeCustomerId;
 
-    if (!customerId && options.email) {
+    if (!customerId && options.email && options.emailVerified !== false) {
       try {
         const customers = await stripeClient.customers.list({
           email: options.email,
@@ -906,6 +920,7 @@ router.get('/history', requireAuth, async (req: AuthenticatedRequest, res: Respo
     const payments = await syncBillingHistoryFromStripe({
       uid,
       email: req.user!.email,
+      emailVerified: req.user!.emailVerified,
       force: forceSync,
     });
     return res.json({ payments });
