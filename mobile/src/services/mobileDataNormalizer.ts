@@ -324,6 +324,17 @@ export function normalizeFixture(raw: any, defaultTeamId: string): Fixture {
               f.postMatchRecording.playerMinutes ||
               f.postMatchRecording.actualMinutesByPlayer ||
               {},
+            improvementFocusAreas: Array.isArray(f.postMatchRecording.improvementFocusAreas)
+              ? f.postMatchRecording.improvementFocusAreas.filter(
+                  (id: any): id is string => typeof id === 'string'
+                )
+              : undefined,
+            customFocusAreas: Array.isArray(f.postMatchRecording.customFocusAreas)
+              ? f.postMatchRecording.customFocusAreas.filter(
+                  (tag: any): tag is string => typeof tag === 'string'
+                )
+              : undefined,
+            notes: typeof f.postMatchRecording.notes === 'string' ? f.postMatchRecording.notes : undefined,
           }
         : undefined,
   };

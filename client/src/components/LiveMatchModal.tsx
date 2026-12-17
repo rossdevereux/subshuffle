@@ -21,6 +21,7 @@ import {
   HeartPulse,
   Plus,
   Trash2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   SingleSubChange,
@@ -28,6 +29,9 @@ import {
   LiveMatchState,
   Player,
   PlannedInGameSub,
+  SuggestedSubPlan,
+  SubsPerWindowOption,
+  PeriodLineup,
 } from '../types';
 import { ScoreScorersModal } from './ScoreScorersModal';
 import { EmergencyDepartureModal } from './EmergencyDepartureModal';
@@ -150,11 +154,31 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
     player: Player;
     position?: string;
   } | null>(null);
-  const whistlePlayedWindow = useRef<number>(-1);
+  const [showScheduleConfig, setShowScheduleConfig] = useState<boolean>(false);
+  const [configInterval, setConfigInterval] = useState<number>(
+    activeFixture?.liveMatchState?.subIntervalMinutes || settings.defaultSubIntervalMinutes || 10
+  );
+  const [configSubsPerWindow, setConfigSubsPerWindow] = useState<SubsPerWindowOption>('auto');
+  const [configEnsureEveryone, setConfigEnsureEveryone] = useState<boolean>(false);
+  const [configPlans, setConfigPlans] = useState<SuggestedSubPlan[]>([]);
+  const [configPlanIndex, setConfigPlanIndex] = useState<number>(0);
+  const [configLoading, setConfigLoading] = useState<boolean>(false);
+  const [configApplying, setConfigApplying] = useState<boolean>(false);
+  const [buzzerFeedback, setBuzzerFeedback] = useState<string>('');
+  const whistlePlayedWindow = useRef<string>('');
   const plannedWhistlesPlayed = useRef<Set<string>>(new Set());
   const periodEndWhistlePlayed = useRef<Set<string>>(new Set());
+  const elapsedSecondsRef = useRef<number>(elapsedSeconds);
+  elapsedSecondsRef.current = elapsedSeconds;
 
   const subLog = activeFixture?.liveMatchState?.subLog || [];
+
+  const formatSecondsMMSS = (totalSec: number) => {
+    const clamped = Math.max(0, Math.floor(totalSec));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
 
   const homeScore = typeof activeFixture?.homeScore === 'number' ? activeFixture.homeScore : 0;
   const awayScore = typeof activeFixture?.awayScore === 'number' ? activeFixture.awayScore : 0;
@@ -176,7 +200,26 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
     });
   };
 
-  const intervalSeconds = (settings.defaultSubIntervalMinutes || 10) * 60;
+  const effectiveSubIntervalMinutes =
+    activeFixture?.liveMatchState?.subIntervalMinutes || settings.defaultSubIntervalMinutes || 10;
+  const intervalSeconds = Math.max(1, effectiveSubIntervalMinutes) * 60;
+  const buzzerAnchorSeconds = Math.min(
+    elapsedSeconds,
+    Math.max(0, activePeriodTimer.buzzerAnchorSeconds || 0)
+  );
+  const elapsedSinceAnchor = Math.max(0, elapsedSeconds - buzzerAnchorSeconds);
+
+  useEffect(() => {
+    if (!showScheduleConfig) {
+      setConfigInterval(effectiveSubIntervalMinutes);
+    }
+  }, [effectiveSubIntervalMinutes, showScheduleConfig]);
+
+  useEffect(() => {
+    if (!buzzerFeedback) return;
+    const t = setTimeout(() => setBuzzerFeedback(''), 2500);
+    return () => clearTimeout(t);
+  }, [buzzerFeedback]);
 
   // Auto-stop period timer when it reaches periodDurationSeconds (and clamp stale runaway clocks)
   useEffect(() => {
@@ -200,6 +243,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       startedAt: undefined,
       elapsedSeconds: periodDurationSeconds,
       stoppageSeconds: activePeriodTimer.stoppageSeconds,
+      buzzerAnchorSeconds: activePeriodTimer.buzzerAnchorSeconds,
     };
 
     const prevTimers = activeFixture.liveMatchState?.periodTimers || {};
@@ -213,6 +257,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
         [activePeriod]: stoppedPeriodTimer,
       },
       subLog: activeFixture.liveMatchState?.subLog || [],
+      subIntervalMinutes: activeFixture.liveMatchState?.subIntervalMinutes,
     };
 
     updateLiveMatchState(activeFixture.id, updatedLiveState, undefined, true);
@@ -228,23 +273,28 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
     updateLiveMatchState,
   ]);
 
-  // Close on Escape key press
+  // Close inline configurator first on Escape, otherwise close LiveMatchModal
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (isScoreModalOpen || emergencyModalPlayer) return;
+        if (showScheduleConfig) {
+          setShowScheduleConfig(false);
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, showScheduleConfig, isScoreModalOpen, emergencyModalPlayer]);
 
-  // Load suggested substitutions when fixture changes
+  // Load suggested substitutions when fixture or interval changes
   useEffect(() => {
     if (!isOpen || !activeFixture) return;
     let isCurrent = true;
-    getSuggestedSubs(activeFixture.id, settings.defaultSubIntervalMinutes || 10).then(
+    getSuggestedSubs(activeFixture.id, effectiveSubIntervalMinutes).then(
       (plans) => {
         if (isCurrent && plans.length > 0 && plans[0].windows.length > 0) {
           setSuggestedChanges(plans[0].windows[0].subChanges);
@@ -254,28 +304,122 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
     return () => {
       isCurrent = false;
     };
-  }, [isOpen, activeFixture, getSuggestedSubs, settings.defaultSubIntervalMinutes]);
+  }, [isOpen, activeFixture, getSuggestedSubs, effectiveSubIntervalMinutes]);
 
-  // Automatic whistle alert when substitution interval reached
+  // Load inline schedule preview plans when the live schedule configurator is open
+  useEffect(() => {
+    if (!isOpen || !showScheduleConfig || !activeFixture?.matchSquad) return;
+    let isCurrent = true;
+    const fromMinute = Math.floor(elapsedSecondsRef.current / 60);
+    setConfigLoading(true);
+    getSuggestedSubs(activeFixture.id, configInterval, {
+      subsPerWindow: configSubsPerWindow,
+      ensureEveryoneSubbedOnce: configEnsureEveryone,
+      fromPeriod: activePeriod,
+      fromMinute,
+    })
+      .then((plans) => {
+        if (isCurrent) {
+          setConfigPlans(plans);
+          setConfigPlanIndex((prev) => (prev < plans.length ? prev : 0));
+        }
+      })
+      .finally(() => {
+        if (isCurrent) setConfigLoading(false);
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [
+    isOpen,
+    showScheduleConfig,
+    activeFixture?.id,
+    activeFixture?.matchSquad,
+    configInterval,
+    configSubsPerWindow,
+    configEnsureEveryone,
+    activePeriod,
+    getSuggestedSubs,
+  ]);
+
+  const currentLineup = activeFixture?.matchSquad?.lineupsByPeriod?.find(
+    (l) => l.period === activePeriod
+  );
+  const restedIdsSet = new Set(activeFixture?.matchSquad?.restedPlayerIds || []);
+  const selectedIdsSet = new Set(activeFixture?.matchSquad?.selectedPlayerIds || []);
+  const currentPitchIdsSet = new Set((currentLineup?.onPitch || []).map((op) => op.playerId));
+  const currentBenchIdsSet = new Set(currentLineup?.subs || []);
+
+  const rawPeriodPlannedSubs = (activeFixture?.matchSquad?.plannedInGameSubs || [])
+    .filter(
+      (s) =>
+        s.period === activePeriod &&
+        !restedIdsSet.has(s.playerOutId) &&
+        !restedIdsSet.has(s.playerInId) &&
+        (selectedIdsSet.size === 0 ||
+          (selectedIdsSet.has(s.playerOutId) && selectedIdsSet.has(s.playerInId))) &&
+        (currentPitchIdsSet.has(s.playerOutId) || currentBenchIdsSet.has(s.playerOutId)) &&
+        (currentPitchIdsSet.has(s.playerInId) || currentBenchIdsSet.has(s.playerInId)) &&
+        !subLog.some(
+          (log) =>
+            log.period === activePeriod &&
+            log.offPlayerId === s.playerOutId &&
+            log.onPlayerId === s.playerInId
+        )
+    )
+    .sort((a, b) => a.targetMinute - b.targetMinute);
+
+  const unexecutedPlannedSubs = (() => {
+    const simPitch = new Set(currentPitchIdsSet);
+    const simBench = new Set(currentBenchIdsSet);
+    const valid: (PlannedInGameSub & { canExecuteNow: boolean })[] = [];
+
+    for (const s of rawPeriodPlannedSubs) {
+      if (simPitch.has(s.playerOutId) && simBench.has(s.playerInId)) {
+        const canExecuteNow =
+          currentPitchIdsSet.has(s.playerOutId) && currentBenchIdsSet.has(s.playerInId);
+        valid.push({ ...s, canExecuteNow });
+        simPitch.delete(s.playerOutId);
+        simBench.add(s.playerOutId);
+        simBench.delete(s.playerInId);
+        simPitch.add(s.playerInId);
+      }
+    }
+    return valid;
+  })();
+
+  const hasScheduledSubsInPeriod = unexecutedPlannedSubs.length > 0;
+
+  // Automatic whistle alert when substitution interval reached (anchored to buzzerAnchorSeconds)
   useEffect(() => {
     if (
       soundEnabled &&
       isRunning &&
-      elapsedSeconds > 0 &&
-      elapsedSeconds % intervalSeconds === 0
+      !hasScheduledSubsInPeriod &&
+      elapsedSinceAnchor > 0 &&
+      elapsedSinceAnchor % intervalSeconds === 0
     ) {
-      const currentWindow = Math.floor(elapsedSeconds / intervalSeconds);
-      if (whistlePlayedWindow.current !== currentWindow) {
-        whistlePlayedWindow.current = currentWindow;
+      const windowKey = `${activePeriod}_${buzzerAnchorSeconds}_${Math.floor(
+        elapsedSinceAnchor / intervalSeconds
+      )}`;
+      if (whistlePlayedWindow.current !== windowKey) {
+        whistlePlayedWindow.current = windowKey;
         playRefWhistle();
       }
     }
-  }, [elapsedSeconds, isRunning, intervalSeconds, soundEnabled]);
+  }, [
+    elapsedSinceAnchor,
+    isRunning,
+    intervalSeconds,
+    soundEnabled,
+    activePeriod,
+    buzzerAnchorSeconds,
+    hasScheduledSubsInPeriod,
+  ]);
 
   // Automatic whistle alert when a scheduled mid-game rolling substitution is due
   useEffect(() => {
     if (!soundEnabled || !isRunning || !activeFixture?.matchSquad?.plannedInGameSubs) return;
-    const currentMins = Math.floor(elapsedSeconds / 60);
     const restedSet = new Set(activeFixture.matchSquad.restedPlayerIds || []);
     const selectedSet = new Set(activeFixture.matchSquad.selectedPlayerIds || []);
     const periodLineup = activeFixture.matchSquad.lineupsByPeriod?.find(
@@ -287,7 +431,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
     activeFixture.matchSquad.plannedInGameSubs.forEach((s) => {
       if (
         s.period === activePeriod &&
-        currentMins >= Math.floor(s.targetMinute) &&
+        elapsedSeconds >= Math.round(s.targetMinute * 60) &&
         !restedSet.has(s.playerOutId) &&
         !restedSet.has(s.playerInId) &&
         (selectedSet.size === 0 ||
@@ -306,9 +450,6 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
 
   if (!isOpen || !activeFixture) return null;
 
-  const currentLineup = activeFixture.matchSquad?.lineupsByPeriod?.find(
-    (l) => l.period === activePeriod
-  );
   const playerMap = new Map(players.map((p) => [p.id, p]));
 
   const minutes = Math.floor(elapsedSeconds / 60);
@@ -347,6 +488,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       startedAt,
       elapsedSeconds: Math.min(periodDurationSeconds, newElapsed),
       stoppageSeconds: activePeriodTimer.stoppageSeconds,
+      buzzerAnchorSeconds: activePeriodTimer.buzzerAnchorSeconds,
     };
 
     const prevTimers = activeFixture.liveMatchState?.periodTimers || {};
@@ -362,6 +504,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       elapsedSeconds: updatedPeriodTimer.elapsedSeconds,
       periodTimers: updatedTimers,
       subLog: activeFixture.liveMatchState?.subLog || [],
+      subIntervalMinutes: activeFixture.liveMatchState?.subIntervalMinutes,
     };
 
     await updateLiveMatchState(activeFixture.id, updatedLiveState);
@@ -376,6 +519,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       startedAt: nowIso,
       elapsedSeconds,
       stoppageSeconds: newStoppageSeconds,
+      buzzerAnchorSeconds: activePeriodTimer.buzzerAnchorSeconds,
     };
 
     const prevTimers = activeFixture.liveMatchState?.periodTimers || {};
@@ -389,6 +533,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
         [activePeriod]: updatedPeriodTimer,
       },
       subLog: activeFixture.liveMatchState?.subLog || [],
+      subIntervalMinutes: activeFixture.liveMatchState?.subIntervalMinutes,
     };
 
     await updateLiveMatchState(activeFixture.id, updatedLiveState);
@@ -413,6 +558,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       startedAt: undefined,
       elapsedSeconds: 0,
       stoppageSeconds: 0,
+      buzzerAnchorSeconds: 0,
     };
 
     const prevTimers = activeFixture.liveMatchState?.periodTimers || {};
@@ -428,9 +574,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       elapsedSeconds: 0,
       periodTimers: updatedTimers,
       subLog: activeFixture.liveMatchState?.subLog || [],
+      subIntervalMinutes: activeFixture.liveMatchState?.subIntervalMinutes,
     };
 
-    whistlePlayedWindow.current = -1;
+    whistlePlayedWindow.current = '';
     plannedWhistlesPlayed.current.clear();
     await updateLiveMatchState(activeFixture.id, updatedLiveState);
   };
@@ -456,6 +603,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
         [p]: targetTimer,
       },
       subLog: activeFixture.liveMatchState?.subLog || [],
+      subIntervalMinutes: activeFixture.liveMatchState?.subIntervalMinutes,
     };
 
     // If advancing to an unstarted subsequent period and lineup continuity / live subs are active,
@@ -498,7 +646,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       }
     }
 
-    whistlePlayedWindow.current = -1;
+    whistlePlayedWindow.current = '';
     plannedWhistlesPlayed.current.clear();
     await updateLiveMatchState(activeFixture.id, updatedLiveState, carriedSquad, true);
   };
@@ -574,11 +722,6 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
 
   const currentSubs = (currentLineup?.subs || []).map((subId) => playerMap.get(subId)).filter(Boolean);
 
-  const restedIdsSet = new Set(activeFixture.matchSquad?.restedPlayerIds || []);
-  const selectedIdsSet = new Set(activeFixture.matchSquad?.selectedPlayerIds || []);
-  const currentPitchIdsSet = new Set((currentLineup?.onPitch || []).map((op) => op.playerId));
-  const currentBenchIdsSet = new Set(currentLineup?.subs || []);
-
   const validSuggestedChanges = suggestedChanges.filter(
     (sc) =>
       !restedIdsSet.has(sc.offPlayerId) &&
@@ -586,44 +729,6 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
       currentPitchIdsSet.has(sc.offPlayerId) &&
       currentBenchIdsSet.has(sc.onPlayerId)
   );
-
-  const rawPeriodPlannedSubs = (activeFixture.matchSquad?.plannedInGameSubs || [])
-    .filter(
-      (s) =>
-        s.period === activePeriod &&
-        !restedIdsSet.has(s.playerOutId) &&
-        !restedIdsSet.has(s.playerInId) &&
-        (selectedIdsSet.size === 0 ||
-          (selectedIdsSet.has(s.playerOutId) && selectedIdsSet.has(s.playerInId))) &&
-        (currentPitchIdsSet.has(s.playerOutId) || currentBenchIdsSet.has(s.playerOutId)) &&
-        (currentPitchIdsSet.has(s.playerInId) || currentBenchIdsSet.has(s.playerInId)) &&
-        !subLog.some(
-          (log) =>
-            log.period === activePeriod &&
-            log.offPlayerId === s.playerOutId &&
-            log.onPlayerId === s.playerInId
-        )
-    )
-    .sort((a, b) => a.targetMinute - b.targetMinute);
-
-  const unexecutedPlannedSubs = (() => {
-    const simPitch = new Set(currentPitchIdsSet);
-    const simBench = new Set(currentBenchIdsSet);
-    const valid: (PlannedInGameSub & { canExecuteNow: boolean })[] = [];
-
-    for (const s of rawPeriodPlannedSubs) {
-      if (simPitch.has(s.playerOutId) && simBench.has(s.playerInId)) {
-        const canExecuteNow =
-          currentPitchIdsSet.has(s.playerOutId) && currentBenchIdsSet.has(s.playerInId);
-        valid.push({ ...s, canExecuteNow });
-        simPitch.delete(s.playerOutId);
-        simBench.add(s.playerOutId);
-        simBench.delete(s.playerInId);
-        simPitch.add(s.playerInId);
-      }
-    }
-    return valid;
-  })();
 
   const totalMatchPlannedCount = (activeFixture.matchSquad?.plannedInGameSubs || []).filter(
     (s) =>
@@ -648,28 +753,276 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
         )
       : [];
 
-  // Time to next substitution (uses next scheduled window when available, otherwise interval)
-  const secondsIntoCurrentInterval = elapsedSeconds % intervalSeconds;
+  // Time to next substitution (uses next scheduled window when available, otherwise interval anchored at buzzerAnchorSeconds)
+  const secondsIntoCurrentInterval = elapsedSinceAnchor % intervalSeconds;
   const defaultSecondsUntilNextSub =
-    intervalSeconds -
-    (secondsIntoCurrentInterval === 0 && elapsedSeconds > 0 ? 0 : secondsIntoCurrentInterval);
+    elapsedSinceAnchor > 0 && secondsIntoCurrentInterval === 0
+      ? 0
+      : intervalSeconds - secondsIntoCurrentInterval;
+  const targetScheduledSeconds =
+    nextScheduledTargetMinute !== null ? Math.round(nextScheduledTargetMinute * 60) : null;
   const secondsUntilNextSub =
-    nextScheduledTargetMinute !== null
-      ? Math.max(0, Math.round(nextScheduledTargetMinute * 60) - elapsedSeconds)
+    targetScheduledSeconds !== null
+      ? Math.max(0, targetScheduledSeconds - elapsedSeconds)
       : defaultSecondsUntilNextSub;
   const subMinutes = Math.floor(secondsUntilNextSub / 60);
   const subSecs = secondsUntilNextSub % 60;
   const formattedSubCountdown = `${String(subMinutes).padStart(2, '0')}:${String(subSecs).padStart(2, '0')}`;
+  const scheduledWindowStartSec =
+    targetScheduledSeconds !== null
+      ? Math.min(buzzerAnchorSeconds, Math.max(0, targetScheduledSeconds - 1))
+      : 0;
   const subProgressPercent =
-    nextScheduledTargetMinute !== null
+    targetScheduledSeconds !== null
       ? Math.min(
           100,
-          Math.round((elapsedSeconds / Math.max(1, Math.round(nextScheduledTargetMinute * 60))) * 100)
+          Math.max(
+            0,
+            Math.round(
+              ((elapsedSeconds - scheduledWindowStartSec) /
+                Math.max(1, targetScheduledSeconds - scheduledWindowStartSec)) *
+                100
+            )
+          )
         )
       : Math.min(100, Math.round((secondsIntoCurrentInterval / intervalSeconds) * 100));
 
   const periodDurationMins =
     activeFixture?.periodDurationMinutes || settings.periodDurationMinutes || 25;
+
+  const buildAnchoredLiveMatchState = (
+    newAnchorSeconds: number,
+    newSubIntervalMinutes?: number
+  ): LiveMatchState => {
+    const prevTimers = activeFixture.liveMatchState?.periodTimers || {};
+    const updatedPeriodTimer: LiveMatchPeriodTimer = {
+      ...activePeriodTimer,
+      buzzerAnchorSeconds: newAnchorSeconds,
+    };
+    return {
+      isRunning: activePeriodTimer.isRunning,
+      currentPeriod: activePeriod,
+      startedAt: activePeriodTimer.startedAt,
+      elapsedSeconds: activePeriodTimer.elapsedSeconds || 0,
+      periodTimers: {
+        ...prevTimers,
+        [activePeriod]: updatedPeriodTimer,
+      },
+      subLog: activeFixture.liveMatchState?.subLog || [],
+      subIntervalMinutes:
+        newSubIntervalMinutes !== undefined
+          ? newSubIntervalMinutes
+          : activeFixture.liveMatchState?.subIntervalMinutes,
+    };
+  };
+
+  const handleRestartBuzzer = async () => {
+    if (!activeFixture) return;
+    const anchorSec = elapsedSeconds;
+    const updatedLiveState = buildAnchoredLiveMatchState(anchorSec);
+    let updatedSquad = undefined;
+
+    if (unexecutedPlannedSubs.length > 0 && activeFixture.matchSquad) {
+      const maxTargetMin = Math.max(1, periodDurationMins - 0.5);
+      const newFirstTargetMin = Math.min(
+        maxTargetMin,
+        Number(((anchorSec + intervalSeconds) / 60).toFixed(2))
+      );
+      const deltaMin = newFirstTargetMin - unexecutedPlannedSubs[0].targetMinute;
+      const unexecutedKeys = new Set(
+        unexecutedPlannedSubs.map(
+          (s) => `${s.period}|${s.targetMinute}|${s.playerOutId}|${s.playerInId}`
+        )
+      );
+
+      const shiftedSubs = (activeFixture.matchSquad.plannedInGameSubs || []).map((s) => {
+        const key = `${s.period}|${s.targetMinute}|${s.playerOutId}|${s.playerInId}`;
+        if (!unexecutedKeys.has(key)) return s;
+        const nextTargetMin = Math.max(
+          1,
+          Math.min(maxTargetMin, Number((s.targetMinute + deltaMin).toFixed(2)))
+        );
+        return {
+          ...s,
+          targetMinute: nextTargetMin,
+          matchMinute: Math.round((activePeriod - 1) * periodDurationMins + nextTargetMin),
+        };
+      });
+
+      updatedSquad = {
+        ...activeFixture.matchSquad,
+        manualOverrides: true,
+        plannedInGameSubs: shiftedSubs,
+      };
+    }
+
+    whistlePlayedWindow.current = '';
+    plannedWhistlesPlayed.current.clear();
+    await updateLiveMatchState(activeFixture.id, updatedLiveState, updatedSquad, true);
+    setBuzzerFeedback(`Buzzer reset at ${formatSecondsMMSS(anchorSec)}`);
+  };
+
+  const handleSaveIntervalOnly = async () => {
+    if (!activeFixture) return;
+    const clampedInterval = Math.max(3, Math.min(45, Math.round(configInterval || 10)));
+    const anchorSec = elapsedSeconds;
+    const updatedLiveState = buildAnchoredLiveMatchState(anchorSec, clampedInterval);
+
+    whistlePlayedWindow.current = '';
+    plannedWhistlesPlayed.current.clear();
+    await updateLiveMatchState(activeFixture.id, updatedLiveState, undefined, true);
+    setBuzzerFeedback(`Interval updated to ${clampedInterval}m`);
+    setShowScheduleConfig(false);
+  };
+
+  const handleApplyInlineSchedule = async () => {
+    if (!activeFixture || !activeFixture.matchSquad) return;
+    const selectedPlan = configPlans[configPlanIndex];
+    if (!selectedPlan) return;
+
+    setConfigApplying(true);
+    try {
+      const clampedInterval = Math.max(3, Math.min(45, Math.round(configInterval || 10)));
+      const anchorSec = elapsedSeconds;
+
+      const generatedSubs: PlannedInGameSub[] = [];
+      selectedPlan.windows.forEach((w) => {
+        const periodStartMin = (w.period - 1) * periodDurationMins;
+        const targetMinute = Math.max(
+          1,
+          Math.min(periodDurationMins - 0.5, w.minute - periodStartMin)
+        );
+        w.subChanges.forEach((ch) => {
+          generatedSubs.push({
+            period: w.period,
+            targetMinute,
+            matchMinute: w.minute,
+            playerOutId: ch.offPlayerId,
+            playerOutName: ch.offPlayerName,
+            playerInId: ch.onPlayerId,
+            playerInName: ch.onPlayerName,
+            position: ch.position,
+            reason: ch.reason,
+          });
+        });
+      });
+
+      const preservedSubs = (activeFixture.matchSquad.plannedInGameSubs || []).filter((s) => {
+        if (s.period < activePeriod) return true;
+        return subLog.some(
+          (log) =>
+            log.period === s.period &&
+            log.offPlayerId === s.playerOutId &&
+            log.onPlayerId === s.playerInId
+        );
+      });
+
+      const mergedPlannedSubs = [...preservedSubs, ...generatedSubs].sort(
+        (a, b) => a.period - b.period || a.targetMinute - b.targetMinute
+      );
+
+      // Carry forward simulated lineups ONLY for future periods (p > activePeriod) so activePeriod live lineup stays intact
+      const existingLineups = activeFixture.matchSquad.lineupsByPeriod || [];
+      let updatedLineups = existingLineups;
+      if (existingLineups.length > 0 && currentLineup) {
+        let simOnPitch = currentLineup.onPitch.map((op) => ({ ...op }));
+        let simSubs = [...currentLineup.subs];
+        const effectiveCount = activeFixture.matchPeriodCount || settings.matchPeriodCount || 2;
+        const nextLineups: PeriodLineup[] = [];
+
+        for (let p = 1; p <= effectiveCount; p++) {
+          const existingP = existingLineups.find((l) => l.period === p);
+          if (p <= activePeriod) {
+            if (existingP) nextLineups.push(existingP);
+            if (p === activePeriod) {
+              const activeWins = selectedPlan.windows
+                .filter((w) => w.period === activePeriod)
+                .sort((a, b) => a.minute - b.minute);
+              for (const win of activeWins) {
+                for (const ch of win.subChanges) {
+                  const pIdx = simOnPitch.findIndex((op) => op.playerId === ch.offPlayerId);
+                  const bIdx = simSubs.findIndex((id) => id === ch.onPlayerId);
+                  if (pIdx !== -1 && bIdx !== -1) {
+                    const pos = ch.position || simOnPitch[pIdx].position;
+                    simOnPitch[pIdx] = { playerId: ch.onPlayerId, position: pos };
+                    simSubs[bIdx] = ch.offPlayerId;
+                  }
+                }
+              }
+            }
+          } else {
+            nextLineups.push({
+              period: p,
+              onPitch: simOnPitch.map((op) => ({ ...op })),
+              subs: [...simSubs],
+            });
+            const pWins = selectedPlan.windows
+              .filter((w) => w.period === p)
+              .sort((a, b) => a.minute - b.minute);
+            for (const win of pWins) {
+              for (const ch of win.subChanges) {
+                const pIdx = simOnPitch.findIndex((op) => op.playerId === ch.offPlayerId);
+                const bIdx = simSubs.findIndex((id) => id === ch.onPlayerId);
+                if (pIdx !== -1 && bIdx !== -1) {
+                  const pos = ch.position || simOnPitch[pIdx].position;
+                  simOnPitch[pIdx] = { playerId: ch.onPlayerId, position: pos };
+                  simSubs[bIdx] = ch.offPlayerId;
+                }
+              }
+            }
+          }
+        }
+        if (nextLineups.length > 0) {
+          updatedLineups = nextLineups;
+        }
+      }
+
+      const updatedSquad = {
+        ...activeFixture.matchSquad,
+        manualOverrides: true,
+        lineupsByPeriod: updatedLineups,
+        plannedInGameSubs: mergedPlannedSubs.length > 0 ? mergedPlannedSubs : undefined,
+      };
+      const updatedLiveState = buildAnchoredLiveMatchState(anchorSec, clampedInterval);
+
+      whistlePlayedWindow.current = '';
+      plannedWhistlesPlayed.current.clear();
+      await updateLiveMatchState(activeFixture.id, updatedLiveState, updatedSquad, true);
+      setBuzzerFeedback(`Schedule updated (${clampedInterval}m)`);
+      setShowScheduleConfig(false);
+    } finally {
+      setConfigApplying(false);
+    }
+  };
+
+  const handleClearScheduledSubs = async () => {
+    if (!activeFixture || !activeFixture.matchSquad) return;
+    const clampedInterval = Math.max(3, Math.min(45, Math.round(configInterval || 10)));
+    const anchorSec = elapsedSeconds;
+
+    const preservedSubs = (activeFixture.matchSquad.plannedInGameSubs || []).filter((s) => {
+      if (s.period < activePeriod) return true;
+      return subLog.some(
+        (log) =>
+          log.period === s.period &&
+          log.offPlayerId === s.playerOutId &&
+          log.onPlayerId === s.playerInId
+      );
+    });
+
+    const updatedSquad = {
+      ...activeFixture.matchSquad,
+      manualOverrides: true,
+      plannedInGameSubs: preservedSubs.length > 0 ? preservedSubs : undefined,
+    };
+    const updatedLiveState = buildAnchoredLiveMatchState(anchorSec, clampedInterval);
+
+    whistlePlayedWindow.current = '';
+    plannedWhistlesPlayed.current.clear();
+    await updateLiveMatchState(activeFixture.id, updatedLiveState, updatedSquad, true);
+    setBuzzerFeedback(`Interval mode (${clampedInterval}m)`);
+    setShowScheduleConfig(false);
+  };
 
   const handleAddLiveScheduledSub = async () => {
     if (!activeFixture?.matchSquad || !schedOffId || !schedOnId || schedOffId === schedOnId) {
@@ -1149,7 +1502,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
             }`}
           >
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs uppercase font-extrabold tracking-widest text-slate-400 flex items-center gap-1.5">
                   <Clock className="w-4 h-4 text-amber-400" />
                   <span>Next Rotation Buzzer</span>
@@ -1157,12 +1510,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                 <span className="text-[11px] font-mono text-slate-400">
                   {nextScheduledTargetMinute !== null
                     ? `Next Window: Min ${Math.round(nextScheduledTargetMinute)}'`
-                    : `Every ${settings.defaultSubIntervalMinutes || 10}m interval`}
+                    : `Every ${effectiveSubIntervalMinutes}m interval`}
+                  {buzzerAnchorSeconds > 0 ? ` · Reset at ${formatSecondsMMSS(buzzerAnchorSeconds)}` : ''}
                 </span>
               </div>
 
-              <div className="flex items-baseline gap-3 mt-4">
+              <div className="flex items-baseline gap-3 mt-4 flex-wrap">
                 <span
+                  data-testid="next-rotation-countdown"
                   className={`font-mono tabular-nums text-5xl sm:text-6xl font-black ${
                     secondsUntilNextSub <= 30 && isRunning
                       ? 'text-rose-400 animate-pulse motion-reduce:animate-none'
@@ -1172,6 +1527,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                   {formattedSubCountdown}
                 </span>
                 <span className="text-xs text-slate-400 font-semibold">remaining</span>
+                {buzzerFeedback && (
+                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    {buzzerFeedback}
+                  </span>
+                )}
               </div>
 
               {/* Progress bar to next sub */}
@@ -1186,7 +1546,41 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                 />
               </div>
 
-              <p className="text-[11px] text-slate-400 mt-2 flex items-center gap-1.5">
+              {/* Buzzer Restart & Inline Schedule Config Actions */}
+              <div className="flex flex-wrap items-center gap-2 mt-4">
+                <button
+                  type="button"
+                  onClick={handleRestartBuzzer}
+                  aria-label="Restart Next Rotation Buzzer"
+                  className={`min-h-[44px] flex-1 px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    highContrast
+                      ? 'bg-yellow-400 text-black border-yellow-300 hover:bg-yellow-300'
+                      : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border-amber-500/30'
+                  }`}
+                  title="Restart the Next Rotation Buzzer countdown from the current clock without stopping the match timer"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span>Restart Buzzer</span>
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={showScheduleConfig}
+                  onClick={() => setShowScheduleConfig((prev) => !prev)}
+                  className={`min-h-[44px] flex-1 px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    showScheduleConfig
+                      ? 'bg-sky-600 text-white border-sky-400 shadow'
+                      : highContrast
+                      ? 'bg-zinc-900 text-yellow-300 border-yellow-400 hover:bg-zinc-800'
+                      : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-sky-500/30'
+                  }`}
+                  title="Reconfigure substitution interval and schedule without leaving Live Match"
+                >
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  <span>Configure Schedule</span>
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-400 mt-3 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span>
                   Automatic double referee whistle alert sounds when the countdown reaches 00:00!
@@ -1200,7 +1594,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                 <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block">
                   Upcoming Scheduled Rotation (~Min {Math.round(nextScheduledTargetMinute || 0)}'):
                 </span>
-                <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
                   {nextScheduledWindowSubs.map((ps, idx) => {
                     const outName =
                       ps.playerOutName || playerMap.get(ps.playerOutId)?.name || 'Player';
@@ -1212,11 +1606,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                         className="flex items-center justify-between gap-2 text-xs"
                       >
                         <div
-                          className="font-semibold text-slate-200 break-words leading-tight"
+                          className="min-w-0 flex-1 space-y-0.5 font-semibold text-slate-200 leading-snug"
                           title={`OFF: ${outName} ➡️ ON: ${inName}`}
                         >
-                          <span className="text-rose-400">OFF:</span> {outName} ➡️{' '}
-                          <span className="text-emerald-400">ON:</span> {inName}
+                          <div className="break-words">
+                            <span className="text-rose-400">OFF:</span> {outName}
+                          </div>
+                          <div className="break-words">
+                            <span className="text-emerald-400">ON:</span> {inName}
+                          </div>
                         </div>
                         {ps.canExecuteNow && (
                           <button
@@ -1241,13 +1639,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                     Upcoming Suggested Rotation:
                   </span>
                   {validSuggestedChanges.slice(0, 1).map((sc, idx) => (
-                    <div key={idx} className="flex items-center justify-between text-xs">
+                    <div key={idx} className="flex items-center justify-between gap-2 text-xs">
                       <div
-                        className="font-semibold text-slate-200 break-words leading-tight"
+                        className="min-w-0 flex-1 space-y-0.5 font-semibold text-slate-200 leading-snug"
                         title={`OFF: ${sc.offPlayerName} ➡️ ON: ${sc.onPlayerName}`}
                       >
-                        <span className="text-rose-400">OFF:</span> {sc.offPlayerName} ➡️{' '}
-                        <span className="text-emerald-400">ON:</span> {sc.onPlayerName}
+                        <div className="break-words">
+                          <span className="text-rose-400">OFF:</span> {sc.offPlayerName}
+                        </div>
+                        <div className="break-words">
+                          <span className="text-emerald-400">ON:</span> {sc.onPlayerName}
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -1266,6 +1668,206 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
           </div>
         </div>
 
+        {/* Inline Sub Schedule Reconfiguration Panel */}
+        {showScheduleConfig && (
+          <div
+            data-testid="live-schedule-config-panel"
+            className={`p-5 rounded-3xl border space-y-4 shadow-xl animate-fade-in ${
+              highContrast
+                ? 'bg-black border-yellow-400 text-white'
+                : 'bg-slate-950 border-sky-500/40 text-white'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-sky-400 shrink-0" />
+                <div>
+                  <h3 className="text-sm font-black text-white">
+                    Configure Sub Schedule (Live)
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Adjust rotation interval or regenerate remaining substitutions from minute{' '}
+                    {Math.floor(elapsedSeconds / 60)}&apos; without interrupting the match clock.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScheduleConfig(false)}
+                aria-label="Close schedule configurator"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              {/* Rotation Interval */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="live-config-interval"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-slate-300"
+                >
+                  Rotation Interval (minutes)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[5, 7, 8, 10, 12, 15].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setConfigInterval(preset)}
+                      className={`min-h-[44px] px-3 py-1.5 rounded-xl font-bold border transition cursor-pointer ${
+                        configInterval === preset
+                          ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
+                          : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      {preset}m
+                    </button>
+                  ))}
+                  <input
+                    id="live-config-interval"
+                    type="number"
+                    min={3}
+                    max={45}
+                    value={configInterval}
+                    onChange={(e) => setConfigInterval(Number(e.target.value))}
+                    className="min-h-[44px] w-20 px-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono font-bold text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                  />
+                </div>
+              </div>
+
+              {/* Subs Per Window & Fair Play Option */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                  Subs Per Window
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { value: 'auto', label: 'Auto' },
+                      { value: 1, label: '1 Sub' },
+                      { value: 2, label: '2 Subs' },
+                      { value: 3, label: '3 Subs' },
+                      { value: 'all_bench', label: 'All Bench' },
+                    ] as { value: SubsPerWindowOption; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => setConfigSubsPerWindow(opt.value)}
+                      className={`min-h-[44px] px-3 py-1.5 rounded-xl font-bold border transition cursor-pointer ${
+                        configSubsPerWindow === opt.value
+                          ? 'bg-sky-600 text-white border-sky-400 shadow'
+                          : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 pt-1 text-xs text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={configEnsureEveryone}
+                    onChange={(e) => setConfigEnsureEveryone(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                  <span>Ensure everyone is a sub at least once</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Generated Upcoming Schedule Preview */}
+            <div className="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2.5 text-xs">
+              {configLoading ? (
+                <p className="text-slate-400">Calculating remaining rotation windows...</p>
+              ) : configPlans.length > 0 ? (
+                <>
+                  <div className="flex flex-wrap gap-1.5">
+                    {configPlans.map((plan, idx) => (
+                      <button
+                        key={plan.strategyName}
+                        type="button"
+                        onClick={() => setConfigPlanIndex(idx)}
+                        className={`min-h-[36px] px-3 py-1 rounded-xl font-bold text-[11px] border transition cursor-pointer ${
+                          configPlanIndex === idx
+                            ? 'bg-emerald-600 text-white border-emerald-400'
+                            : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        {plan.strategyName.split(' (')[0]} ({plan.windows.length} windows)
+                      </button>
+                    ))}
+                  </div>
+                  {configPlans[configPlanIndex]?.windows.length > 0 ? (
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 pt-1">
+                      {configPlans[configPlanIndex].windows.map((w, wIdx) => (
+                        <div
+                          key={`${w.period}-${w.minute}-${wIdx}`}
+                          className="p-2 rounded-xl bg-slate-950/90 border border-slate-800/80 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span className="font-mono font-bold text-amber-300">
+                            P{w.period} · {w.minute}&apos;
+                          </span>
+                          <span className="text-slate-200 flex-1 min-w-[180px]">
+                            {w.subChanges
+                              .map((ch) => `OFF ${ch.offPlayerName} → ON ${ch.onPlayerName}`)
+                              .join(' · ')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-slate-400">
+                      No full {configInterval}m windows remain in this period/match. You can still
+                      save the {configInterval}m interval for the buzzer or add a single sub below.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-slate-400">
+                  Save the {configInterval}m interval for buzzer alerts or configure a squad lineup to
+                  generate automatic swaps.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {activeFixture.matchSquad?.plannedInGameSubs &&
+                activeFixture.matchSquad.plannedInGameSubs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearScheduledSubs}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs transition cursor-pointer mr-auto"
+                  >
+                    Clear Schedule (Interval Only)
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={handleSaveIntervalOnly}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow transition cursor-pointer"
+              >
+                Save Interval Only ({configInterval}m)
+              </button>
+              <button
+                type="button"
+                disabled={
+                  configApplying ||
+                  configLoading ||
+                  !configPlans[configPlanIndex] ||
+                  configPlans[configPlanIndex].windows.length === 0
+                }
+                onClick={handleApplyInlineSchedule}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs shadow transition cursor-pointer"
+              >
+                {configApplying ? 'Applying...' : 'Apply New Schedule'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Scheduled Mid-Game Rolling Substitutions Cue */}
         <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 to-orange-500/10 border border-amber-500/40 space-y-2.5 shadow-lg animate-fade-in">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1273,12 +1875,20 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
               <Clock className="w-4 h-4 text-amber-400" />
               <span>Scheduled Mid-Game Rolling Substitutions</span>
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
                 {totalMatchPlannedCount > unexecutedPlannedSubs.length
                   ? `${unexecutedPlannedSubs.length} in Period ${activePeriod} (${totalMatchPlannedCount} total)`
                   : `${unexecutedPlannedSubs.length} Scheduled`}
               </span>
+              <button
+                type="button"
+                onClick={() => setShowScheduleConfig((prev) => !prev)}
+                className="px-2.5 py-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 font-bold text-[11px] flex items-center gap-1 transition cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Configure Plan</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowAddScheduledSub((prev) => !prev)}
@@ -1387,11 +1997,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                         </span>
                         <span>{ps.position}</span>
                       </div>
-                      <div className="text-[11px] text-slate-300 mt-1 truncate">
-                        <span className="text-rose-400 font-semibold">OFF:</span>{' '}
-                        {ps.playerOutName || playerMap.get(ps.playerOutId)?.name || 'Player'} ➔{' '}
-                        <span className="text-emerald-400 font-semibold">ON:</span>{' '}
-                        {ps.playerInName || playerMap.get(ps.playerInId)?.name || 'Player'}
+                      <div
+                        data-testid="scheduled-sub-players"
+                        className="mt-1.5 space-y-0.5 text-xs leading-snug"
+                      >
+                        <div className="text-slate-200 break-words">
+                          <span className="text-rose-400 font-semibold">OFF:</span>{' '}
+                          {ps.playerOutName || playerMap.get(ps.playerOutId)?.name || 'Player'}
+                        </div>
+                        <div className="text-slate-200 break-words">
+                          <span className="text-emerald-400 font-semibold">ON:</span>{' '}
+                          {ps.playerInName || playerMap.get(ps.playerInId)?.name || 'Player'}
+                        </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1431,8 +2048,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
           ) : (
             <p className="text-[11px] text-slate-300/90">
               No remaining scheduled subs for Period {activePeriod}. Click{' '}
-              <strong className="text-amber-300">+ Schedule Sub</strong> above to queue a mid-game swap, or use{' '}
-              <strong className="text-amber-300">Suggested Subs</strong> on the Pitch view to apply a multi-window schedule.
+              <strong className="text-sky-300">Configure Plan</strong> to regenerate a rotation schedule
+              inline, or <strong className="text-amber-300">+ Schedule Sub</strong> above to queue a
+              single mid-game swap.
             </p>
           )}
         </div>

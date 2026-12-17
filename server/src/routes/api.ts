@@ -20,6 +20,7 @@ import {
 } from '../services/rotationService.js';
 import { calculateSeasonDashboardSummary } from '../services/dashboardService.js';
 import { getChangelogData } from '../services/changelogService.js';
+import { sanitizePostMatchRecording } from '../utils/matchFocusAreas.js';
 import { getFormationsForTeamSize, DEFAULT_FORMATIONS } from '../db/formations.js';
 import { optionalAuth, requireAuth, isSuperAdminUser, AuthenticatedRequest } from '../middleware/auth.js';
 import { requireActiveSubscription } from '../middleware/requireActiveSubscription.js';
@@ -1287,9 +1288,6 @@ router.put('/fixtures/:id/post-match', async (req: AuthenticatedRequest, res: Re
     if (!requireAuthInProduction(req, res)) return;
     const id = req.params.id as string;
     const recording = req.body as PostMatchRecording;
-    if (!recording || !recording.trackingMode) {
-      return res.status(400).json({ error: 'Invalid post-match recording payload. trackingMode required.' });
-    }
 
     const existing = await storage.getFixtureById(id);
     if (!existing) {
@@ -1300,7 +1298,15 @@ router.put('/fixtures/:id/post-match', async (req: AuthenticatedRequest, res: Re
     });
     if (!authorizedTeam) return;
 
-    const updated = await storage.updatePostMatchRecording(id, recording);
+    if (
+      !recording ||
+      (recording.trackingMode !== 'exact' && recording.trackingMode !== 'full_credit')
+    ) {
+      return res.status(400).json({ error: 'Invalid post-match recording payload. trackingMode required.' });
+    }
+
+    const sanitizedRecording = sanitizePostMatchRecording(recording);
+    const updated = await storage.updatePostMatchRecording(id, sanitizedRecording);
     if (!updated) {
       return res.status(404).json({ error: 'Fixture not found' });
     }
@@ -1594,6 +1600,10 @@ router.get('/fixtures/:id/suggested-subs', async (req: AuthenticatedRequest, res
       }
     }
     const ensureEveryoneSubbedOnce = req.query.ensureEveryoneSubbedOnce === 'true';
+    const rawFromPeriod = req.query.fromPeriod ? parseInt(req.query.fromPeriod as string, 10) : NaN;
+    const rawFromMinute = req.query.fromMinute ? parseInt(req.query.fromMinute as string, 10) : NaN;
+    const fromPeriod = !isNaN(rawFromPeriod) && rawFromPeriod >= 1 ? rawFromPeriod : undefined;
+    const fromMinute = !isNaN(rawFromMinute) && rawFromMinute >= 0 ? rawFromMinute : undefined;
 
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
@@ -1609,6 +1619,8 @@ router.get('/fixtures/:id/suggested-subs', async (req: AuthenticatedRequest, res
     const plans = generateSuggestedSubstitutions(fixture, players, settings, interval, {
       subsPerWindow,
       ensureEveryoneSubbedOnce,
+      ...(fromPeriod !== undefined ? { fromPeriod } : {}),
+      ...(fromMinute !== undefined ? { fromMinute } : {}),
     });
 
     res.json({

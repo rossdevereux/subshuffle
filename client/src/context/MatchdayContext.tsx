@@ -2154,6 +2154,7 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
 
         const updatedLiveState: LiveMatchState = {
+          ...currentLive,
           isRunning: currentLive?.isRunning ?? false,
           currentPeriod: activePeriod,
           startedAt: currentLive?.startedAt,
@@ -2274,6 +2275,12 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       if (options?.ensureEveryoneSubbedOnce !== undefined) {
         params.set('ensureEveryoneSubbedOnce', String(Boolean(options.ensureEveryoneSubbedOnce)));
+      }
+      if (options?.fromPeriod !== undefined) {
+        params.set('fromPeriod', String(options.fromPeriod));
+      }
+      if (options?.fromMinute !== undefined) {
+        params.set('fromMinute', String(options.fromMinute));
       }
       const res = await fetch(`/api/fixtures/${fixtureId}/suggested-subs?${params.toString()}`, {
         headers,

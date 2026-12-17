@@ -139,6 +139,8 @@ export interface PostMatchRecording {
   trackingMode: 'exact' | 'full_credit'; // 'full_credit' defaults all matchday players to 100% time
   playerMinutes: Record<string, number>; // playerId -> minutes played
   recordedAt?: string;
+  improvementFocusAreas?: string[]; // Canonical focus area IDs for next training session
+  customFocusAreas?: string[]; // Optional short coach-defined focus tags
   notes?: string;
 }
 
@@ -170,6 +172,7 @@ export interface LiveMatchPeriodTimer {
   isRunning: boolean;
   startedAt?: string; // ISO string when timer was started
   stoppageSeconds?: number; // Optional added injury/stoppage time in seconds
+  buzzerAnchorSeconds?: number; // Elapsed seconds offset where the Next Rotation Buzzer was last restarted
 }
 
 export interface LiveMatchState {
@@ -279,6 +282,8 @@ export type SubsPerWindowOption = 'auto' | 'all_bench' | number;
 export interface SuggestedSubsOptions {
   subsPerWindow?: SubsPerWindowOption;
   ensureEveryoneSubbedOnce?: boolean;
+  fromPeriod?: number;
+  fromMinute?: number;
 }
 
 export interface SingleSubChange {

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-17
+
+### Added
+- **Restart Rotation Buzzer & Reconfigure Sub Schedule Inside Live Match** ([#50](https://github.com/rossdevereux/subshuffle/issues/50)):
+  - Made a substitution slightly early or late on the touchline? Tap **Restart Buzzer** directly on the **Next Rotation Buzzer** card inside **Live Match** (on web or mobile) to restart your rotation countdown from the current match clock without stopping or resetting the main stopwatch.
+  - Need to change your rotation interval (e.g. from 10 minutes to 5 or 8 minutes) or rebuild your substitution plan mid-game? Tap **Configure Schedule** (or **Configure Plan**) right inside **Live Match** to update the interval, change subs per window, or regenerate remaining substitutions from your current on-pitch lineup without ever leaving the live match screen.
+- **Post-Match Areas of Improvement & Coach Reflection Notes** ([#51](https://github.com/rossdevereux/subshuffle/issues/51)):
+  - When finishing a match (via **Record Time** on web or **Complete Match** on mobile), coaches can now select specific **Areas of Improvement** (such as *Throw-ins / Kick-ins*, *Defending Corners*, *Passing & Movement*, or *Defensive Shape*), add custom focus tags, and record private match thoughts for what to work on in the next training session.
+  - Logged focus areas remain strictly private to coaches (never shared in parent WhatsApp summaries) and are shown as a helpful training-focus summary badge on completed fixtures.
+
+### Fixed
+- **Readable Substitution Names on Mobile Live Match** ([#52](https://github.com/rossdevereux/subshuffle/issues/52)):
+  - Fixed a mobile layout issue where the **Scheduled Mid-Game Rolling Substitutions** list in **Live Match** cut off the incoming player's name on smaller phone screens. Both **OFF** and **ON** players now appear cleanly on separate lines so coaches can read every substitution at a glance on the touchline.
+
 ## [1.13.4] - 2026-11-29
 
 ### Security

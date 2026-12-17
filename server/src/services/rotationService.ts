@@ -1907,8 +1907,23 @@ export const generateSuggestedSubstitutions = (
   const safeInterval = Math.max(3, Math.min(45, intervalMinutes));
   const subsPerWindowOpt: SubsPerWindowOption = options?.subsPerWindow ?? 'auto';
   const ensureEveryoneSubbedOnce = Boolean(options?.ensureEveryoneSubbedOnce);
+  const startPeriod = Math.max(1, Math.floor(options?.fromPeriod ?? 1));
+  const startMinuteInPeriod = Math.max(0, Math.min(duration - 1, Math.floor(options?.fromMinute ?? 0)));
 
-  // Calculate total windows per period & across the whole match
+  const startLineup =
+    squad.lineupsByPeriod.find((l) => l.period === startPeriod) || squad.lineupsByPeriod[0];
+
+  const getPeriodSubMinutes = (period: number): number[] => {
+    if (period < startPeriod) return [];
+    const marks: number[] = [];
+    const firstMark = period === startPeriod ? startMinuteInPeriod + safeInterval : safeInterval;
+    for (let m = firstMark; m < duration; m += safeInterval) {
+      marks.push(m);
+    }
+    return marks;
+  };
+
+  // Calculate total windows per period & across the remaining match
   const windowsPerPeriodCount = (() => {
     let count = 0;
     for (let m = safeInterval; m < duration; m += safeInterval) {
@@ -1916,9 +1931,12 @@ export const generateSuggestedSubstitutions = (
     }
     return Math.max(1, count);
   })();
-  const totalMatchWindows = Math.max(1, windowsPerPeriodCount * squad.lineupsByPeriod.length);
+  const totalMatchWindows = Math.max(
+    1,
+    squad.lineupsByPeriod.reduce((sum, l) => sum + getPeriodSubMinutes(l.period).length, 0)
+  );
 
-  // Helper to initialise a clean match tracking state for all squad players from Period 1 kick-off
+  // Helper to initialise a clean match tracking state for all squad players from startLineup
   const restedSet = new Set(squad.restedPlayerIds || []);
   const departedSet = new Set((fixture.earlyDepartures || []).map((d) => d.playerId));
   const initSquadTracker = (): Map<string, InMatchTracker> => {
@@ -1948,9 +1966,9 @@ export const generateSuggestedSubstitutions = (
       });
     });
 
-    // Seed initial kick-off positions once from Period 1 starting lineup.
+    // Seed initial positions once from startLineup (Period 1 kick-off or active live period).
     // Subsequent periods carry forward the live pitch/bench state from earlier substitutions.
-    const initialLineup = squad.lineupsByPeriod[0];
+    const initialLineup = startLineup;
     if (initialLineup) {
       initialLineup.onPitch.forEach((entry) => {
         const t = tracker.get(entry.playerId);
@@ -1978,9 +1996,9 @@ export const generateSuggestedSubstitutions = (
     return tracker;
   };
 
-  // Count how many rotatable outfield starters begin Period 1 on the pitch
+  // Count how many rotatable outfield starters begin in startLineup
   const initialRotatableStartersCount = (() => {
-    const initialLineup = squad.lineupsByPeriod[0];
+    const initialLineup = startLineup;
     if (!initialLineup) return 0;
     return initialLineup.onPitch.filter(
       (entry) =>
@@ -2044,15 +2062,13 @@ export const generateSuggestedSubstitutions = (
   for (let pIdx = 0; pIdx < squad.lineupsByPeriod.length; pIdx++) {
     const lineup = squad.lineupsByPeriod[pIdx];
     const period = lineup.period;
+    if (period < startPeriod) continue;
     const periodStartMinute = (period - 1) * duration;
 
-    // Sub interval marks within the period (e.g., at 10m, 20m)
-    const subMinutes: number[] = [];
-    for (let m = safeInterval; m < duration; m += safeInterval) {
-      subMinutes.push(m);
-    }
+    // Sub interval marks within the period (e.g., at 10m, 20m, or offset from live startMinuteInPeriod)
+    const subMinutes = getPeriodSubMinutes(period);
 
-    let lastTickMinute = 0;
+    let lastTickMinute = period === startPeriod ? startMinuteInPeriod : 0;
 
     subMinutes.forEach((minuteOffset) => {
       const matchClockMinute = periodStartMinute + minuteOffset;
@@ -2205,14 +2221,12 @@ export const generateSuggestedSubstitutions = (
   for (let pIdx = 0; pIdx < squad.lineupsByPeriod.length; pIdx++) {
     const lineup = squad.lineupsByPeriod[pIdx];
     const period = lineup.period;
+    if (period < startPeriod) continue;
     const periodStartMinute = (period - 1) * duration;
 
-    const subMinutes: number[] = [];
-    for (let m = safeInterval; m < duration; m += safeInterval) {
-      subMinutes.push(m);
-    }
+    const subMinutes = getPeriodSubMinutes(period);
 
-    let lastTickMinute = 0;
+    let lastTickMinute = period === startPeriod ? startMinuteInPeriod : 0;
 
     subMinutes.forEach((minuteOffset) => {
       const matchClockMinute = periodStartMinute + minuteOffset;
@@ -2390,11 +2404,13 @@ export const generateSuggestedSubstitutions = (
   for (let pIdx = 0; pIdx < squad.lineupsByPeriod.length; pIdx++) {
     const lineup = squad.lineupsByPeriod[pIdx];
     const period = lineup.period;
+    if (period < startPeriod) continue;
     const periodStartMinute = (period - 1) * duration;
+    const subMinutes = getPeriodSubMinutes(period);
 
-    let lastTickMinute = 0;
+    let lastTickMinute = period === startPeriod ? startMinuteInPeriod : 0;
 
-    for (let m = safeInterval; m < duration; m += safeInterval) {
+    for (const m of subMinutes) {
       const matchClockMinute = periodStartMinute + m;
       const elapsedSinceLastTick = m - lastTickMinute;
       lastTickMinute = m;
@@ -2693,6 +2709,13 @@ export const clampLiveMatchStateTimers = (
 
   const clampTimer = (timer: LiveMatchPeriodTimer): LiveMatchPeriodTimer => {
     const maxSec = baseDurationSec + (timer.stoppageSeconds || 0);
+    const normalizedAnchor =
+      typeof timer.buzzerAnchorSeconds === 'number' && Number.isFinite(timer.buzzerAnchorSeconds)
+        ? Math.max(0, Math.min(maxSec, Math.floor(timer.buzzerAnchorSeconds)))
+        : undefined;
+    const withAnchor = (t: LiveMatchPeriodTimer): LiveMatchPeriodTimer =>
+      normalizedAnchor !== undefined ? { ...t, buzzerAnchorSeconds: normalizedAnchor } : t;
+
     if (timer.isRunning && timer.startedAt) {
       const startedMs = new Date(timer.startedAt).getTime();
       const additional = Number.isFinite(startedMs)
@@ -2701,27 +2724,27 @@ export const clampLiveMatchStateTimers = (
       const totalElapsed = (timer.elapsedSeconds || 0) + additional;
       if (totalElapsed >= maxSec) {
         didAutoStop = true;
-        return {
+        return withAnchor({
           ...timer,
           isRunning: false,
           startedAt: undefined,
           elapsedSeconds: maxSec,
-        };
+        });
       }
-      return timer;
+      return withAnchor(timer);
     }
 
     if ((timer.elapsedSeconds || 0) > maxSec) {
       didAutoStop = true;
-      return {
+      return withAnchor({
         ...timer,
         isRunning: false,
         startedAt: undefined,
         elapsedSeconds: maxSec,
-      };
+      });
     }
 
-    return timer;
+    return withAnchor(timer);
   };
 
   const currentPeriod = liveMatchState.currentPeriod || 1;
@@ -2740,12 +2763,19 @@ export const clampLiveMatchStateTimers = (
 
   updatedPeriodTimers[currentPeriod] = activeTimerSource;
 
+  const sanitizedSubInterval =
+    typeof liveMatchState.subIntervalMinutes === 'number' &&
+    Number.isFinite(liveMatchState.subIntervalMinutes)
+      ? Math.max(3, Math.min(45, Math.round(liveMatchState.subIntervalMinutes)))
+      : undefined;
+
   const clampedState: LiveMatchState = {
     ...liveMatchState,
     isRunning: activeTimerSource.isRunning,
     startedAt: activeTimerSource.startedAt,
     elapsedSeconds: activeTimerSource.elapsedSeconds,
     periodTimers: updatedPeriodTimers,
+    ...(sanitizedSubInterval !== undefined ? { subIntervalMinutes: sanitizedSubInterval } : {}),
   };
 
   return { state: clampedState, didAutoStop };

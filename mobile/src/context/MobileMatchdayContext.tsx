@@ -279,9 +279,11 @@ interface MobileMatchdayContextType {
   fetchSuggestedSubs: (
     intervalMinutes: number,
     subsPerWindow: SubsPerWindowOption,
-    ensureEveryoneSubbedOnce: boolean
+    ensureEveryoneSubbedOnce: boolean,
+    fromPeriod?: number,
+    fromMinute?: number
   ) => Promise<SuggestedSubPlan[]>;
-  applySuggestedPlansToSchedule: (plans: SuggestedSubPlan[]) => Promise<void>;
+  applySuggestedPlansToSchedule: (plans: SuggestedSubPlan[], fromPeriod?: number) => Promise<void>;
   addCustomScheduledSub: (sub: Omit<PlannedInGameSub, 'id'>) => Promise<void>;
   removeScheduledSub: (subId: string) => Promise<void>;
   triggerEarlyDeparture: (
@@ -297,8 +299,16 @@ interface MobileMatchdayContextType {
   elapsedSeconds: number;
   periodDurationSeconds: number;
   scheduledAlarmsCount: number;
+  subIntervalMinutes: number;
+  buzzerAnchorSeconds: number;
   togglePeriodTimer: () => Promise<void>;
   resetPeriodTimer: () => Promise<void>;
+  restartRotationBuzzer: () => Promise<void>;
+  reconfigureLiveSubSchedule: (params: {
+    intervalMinutes: number;
+    plansToApply?: SuggestedSubPlan[];
+    clearRemainingSchedule?: boolean;
+  }) => Promise<void>;
   executePlannedSub: (sub: PlannedInGameSub) => Promise<void>;
   executeImmediateCustomSub: (params: {
     offPlayerId: string;
@@ -347,6 +357,8 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
   const [isTimerRunning, setIsTimerRunning] = useState<boolean>(false);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [scheduledAlarmsCount, setScheduledAlarmsCount] = useState<number>(0);
+  const [buzzerAnchorSeconds, setBuzzerAnchorSeconds] = useState<number>(0);
+  const [liveSubIntervalOverride, setLiveSubIntervalOverride] = useState<number | null>(null);
   const [sunlightMode, setSunlightModeState] = useState<boolean>(false);
 
   const [dashboardSummary, setDashboardSummary] = useState<SeasonDashboardSummary | null>(null);
@@ -1546,16 +1558,24 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
     async (
       intervalMinutes: number,
       subsPerWindow: SubsPerWindowOption,
-      ensureEveryoneSubbedOnce: boolean
+      ensureEveryoneSubbedOnce: boolean,
+      fromPeriod?: number,
+      fromMinute?: number
     ): Promise<SuggestedSubPlan[]> => {
       const periodDur =
         activeFixture.periodDurationMinutes || activeTeam.settings.periodDurationMinutes || 25;
       if (currentUser && !activeFixture.id.startsWith('demo-')) {
-        const qs = `interval=${encodeURIComponent(
+        let qs = `interval=${encodeURIComponent(
           String(intervalMinutes)
         )}&subsPerWindow=${encodeURIComponent(
           String(subsPerWindow)
         )}&ensureEveryoneSubbedOnce=${encodeURIComponent(String(ensureEveryoneSubbedOnce))}`;
+        if (fromPeriod !== undefined) {
+          qs += `&fromPeriod=${encodeURIComponent(String(fromPeriod))}`;
+        }
+        if (fromMinute !== undefined) {
+          qs += `&fromMinute=${encodeURIComponent(String(fromMinute))}`;
+        }
         const res = await authFetch(
           `/api/fixtures/${encodeURIComponent(activeFixture.id)}/suggested-subs?${qs}`
         );
@@ -1571,11 +1591,13 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
       // Local fallback suggested sub generator (with continuous lineup continuity across periods)
       const plans: SuggestedSubPlan[] = [];
       const lineups = activeFixture.matchSquad?.lineupsByPeriod || [];
-      const firstLineup = lineups[0];
-      if (!firstLineup) return plans;
+      const startP = Math.max(1, fromPeriod ?? 1);
+      const startMin = Math.max(0, Math.min(periodDur - 1, fromMinute ?? 0));
+      const startLineup = lineups.find((l) => l.period === startP) || lineups[0];
+      if (!startLineup) return plans;
 
-      let currentOnPitch = firstLineup.onPitch.map((op) => ({ ...op }));
-      let benchQueue = [...firstLineup.bench];
+      let currentOnPitch = startLineup.onPitch.map((op) => ({ ...op }));
+      let benchQueue = [...startLineup.bench];
       const periodCount =
         activeFixture.matchPeriodCount ||
         activeTeam.settings.matchPeriodCount ||
@@ -1584,8 +1606,10 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
 
       for (let pIdx = 0; pIdx < periodCount; pIdx++) {
         const periodNum = pIdx + 1;
+        if (periodNum < startP) continue;
         if (benchQueue.length === 0) continue;
-        for (let min = intervalMinutes; min < periodDur; min += intervalMinutes) {
+        const firstMark = periodNum === startP ? startMin + intervalMinutes : intervalMinutes;
+        for (let min = firstMark; min < periodDur; min += intervalMinutes) {
           const pitchOutfield = currentOnPitch.filter((op) => op.position !== 'GK');
           const count =
             subsPerWindow === 'all_bench'
@@ -1629,13 +1653,13 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
   );
 
   const applySuggestedPlansToSchedule = useCallback(
-    async (plans: SuggestedSubPlan[]) => {
+    async (plans: SuggestedSubPlan[], fromPeriod?: number) => {
       if (!activeFixture.matchSquad) return;
-      const plannedInGameSubs: PlannedInGameSub[] = [];
+      const generatedSubs: PlannedInGameSub[] = [];
       for (const plan of plans) {
         for (let i = 0; i < plan.swaps.length; i++) {
           const s = plan.swaps[i];
-          plannedInGameSubs.push({
+          generatedSubs.push({
             id: `sub_${plan.period}_${plan.periodMinute}_${i}_${Date.now()}`,
             period: plan.period,
             targetMinute: plan.periodMinute,
@@ -1650,21 +1674,38 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
         }
       }
 
-      // Simulate planned swaps chronologically across periods so each period starts with
-      // the exact lineup that finished the previous period (preventing 2nd half resets).
+      const preservedSubs =
+        fromPeriod && fromPeriod > 1
+          ? (activeFixture.matchSquad.plannedInGameSubs || []).filter(
+              (s) => s.period < fromPeriod || s.executed
+            )
+          : (activeFixture.matchSquad.plannedInGameSubs || []).filter((s) => s.executed);
+
+      const plannedInGameSubs = [...preservedSubs, ...generatedSubs].sort(
+        (a, b) => a.period - b.period || a.targetMinute - b.targetMinute
+      );
+
+      // Simulate planned swaps chronologically across periods so each future period starts with
+      // the exact lineup that finished the previous period (without overwriting live activePeriod lineup).
       const existingLineups = activeFixture.matchSquad.lineupsByPeriod || [];
       let updatedLineups = existingLineups;
+      const anchorPeriod = fromPeriod || 1;
       if (existingLineups.length > 0) {
         const sortedLineups = [...existingLineups].sort((a, b) => a.period - b.period);
-        let runningOnPitch = sortedLineups[0].onPitch.map((op) => ({ ...op }));
-        let runningBench = [...sortedLineups[0].bench];
+        const anchorLineup = sortedLineups.find((l) => l.period === anchorPeriod) || sortedLineups[0];
+        let runningOnPitch = anchorLineup.onPitch.map((op) => ({ ...op }));
+        let runningBench = [...anchorLineup.bench];
 
-        updatedLineups = sortedLineups.map((lp, idx) => {
+        updatedLineups = sortedLineups.map((lp) => {
+          if (lp.period < anchorPeriod) {
+            return lp;
+          }
           const periodStartOnPitch =
-            idx === 0
+            lp.period === anchorPeriod
               ? lp.onPitch.map((op) => ({ ...op }))
               : runningOnPitch.map((op) => ({ ...op }));
-          const periodStartBench = idx === 0 ? [...lp.bench] : [...runningBench];
+          const periodStartBench =
+            lp.period === anchorPeriod ? [...lp.bench] : [...runningBench];
 
           runningOnPitch = periodStartOnPitch.map((op) => ({ ...op }));
           runningBench = [...periodStartBench];
@@ -1698,7 +1739,7 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
         lineupsByPeriod: updatedLineups,
         plannedInGameSubs,
       });
-      flashSync(`Synced ${plannedInGameSubs.length} scheduled subs to Live Match`);
+      flashSync(`Synced ${generatedSubs.length} scheduled subs to Live Match`);
     },
     [activeFixture.matchSquad, updateMatchSquad, flashSync]
   );
@@ -1777,6 +1818,12 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
   );
 
   // ================= Live Match & Post-Match Actions =================
+  const subIntervalMinutes =
+    liveSubIntervalOverride ||
+    activeFixture.liveMatchState?.subIntervalMinutes ||
+    activeTeam.settings.defaultSubIntervalMinutes ||
+    10;
+
   const togglePeriodTimer = useCallback(async () => {
     await triggerTouchlineHaptic('whistle');
     if (!isTimerRunning) {
@@ -1789,6 +1836,8 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
         periodDurationSeconds,
         plannedSubs,
         playerMap,
+        subIntervalMinutes,
+        buzzerAnchorSeconds,
       });
       setScheduledAlarmsCount(scheduledCount);
     } else {
@@ -1796,14 +1845,163 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
       await cancelScheduledMatchAlarms();
       setScheduledAlarmsCount(0);
     }
-  }, [isTimerRunning, activeFixture.matchSquad, activePeriod, periodDurationSeconds, elapsedSeconds, playerMap]);
+  }, [
+    isTimerRunning,
+    activeFixture,
+    activePeriod,
+    periodDurationSeconds,
+    elapsedSeconds,
+    playerMap,
+    subIntervalMinutes,
+    buzzerAnchorSeconds,
+  ]);
 
   const resetPeriodTimer = useCallback(async () => {
     setIsTimerRunning(false);
     setElapsedSeconds(0);
+    setBuzzerAnchorSeconds(0);
     await cancelScheduledMatchAlarms();
     setScheduledAlarmsCount(0);
   }, []);
+
+  const restartRotationBuzzer = useCallback(async () => {
+    await triggerTouchlineHaptic('whistle');
+    const anchorSec = elapsedSeconds;
+    setBuzzerAnchorSeconds(anchorSec);
+
+    let nextPlannedSubs = activeFixture.matchSquad?.plannedInGameSubs || [];
+    const activeUnexecuted = nextPlannedSubs
+      .filter((s) => s.period === activePeriod && !s.executed)
+      .sort((a, b) => a.targetMinute - b.targetMinute);
+
+    if (activeUnexecuted.length > 0 && activeFixture.matchSquad) {
+      const periodDurMins = Math.max(1, Math.round(periodDurationSeconds / 60));
+      const maxTargetMin = Math.max(1, periodDurMins - 0.5);
+      const intervalSecs = subIntervalMinutes * 60;
+      const newFirstMin = Math.min(
+        maxTargetMin,
+        Number(((anchorSec + intervalSecs) / 60).toFixed(2))
+      );
+      const deltaMin = newFirstMin - activeUnexecuted[0].targetMinute;
+
+      nextPlannedSubs = nextPlannedSubs.map((s) => {
+        if (s.period !== activePeriod || s.executed) return s;
+        const shiftedMin = Math.max(
+          1,
+          Math.min(maxTargetMin, Number((s.targetMinute + deltaMin).toFixed(2)))
+        );
+        return {
+          ...s,
+          targetMinute: shiftedMin,
+          matchMinute: Math.round((activePeriod - 1) * periodDurMins + shiftedMin),
+        };
+      });
+
+      await updateMatchSquad({
+        ...activeFixture.matchSquad,
+        plannedInGameSubs: nextPlannedSubs,
+      });
+    }
+
+    if (isTimerRunning) {
+      const scheduledCount = await scheduleLiveMatchAlarms({
+        fixture: activeFixture,
+        activePeriod,
+        currentElapsedSeconds: elapsedSeconds,
+        periodDurationSeconds,
+        plannedSubs: nextPlannedSubs,
+        playerMap,
+        subIntervalMinutes,
+        buzzerAnchorSeconds: anchorSec,
+      });
+      setScheduledAlarmsCount(scheduledCount);
+    }
+
+    flashSync('Rotation buzzer restarted');
+  }, [
+    elapsedSeconds,
+    activeFixture,
+    activePeriod,
+    periodDurationSeconds,
+    subIntervalMinutes,
+    isTimerRunning,
+    playerMap,
+    updateMatchSquad,
+    flashSync,
+  ]);
+
+  const reconfigureLiveSubSchedule = useCallback(
+    async ({
+      intervalMinutes,
+      plansToApply,
+      clearRemainingSchedule,
+    }: {
+      intervalMinutes: number;
+      plansToApply?: SuggestedSubPlan[];
+      clearRemainingSchedule?: boolean;
+    }) => {
+      const clampedInterval = Math.max(3, Math.min(45, Math.round(intervalMinutes)));
+      const anchorSec = elapsedSeconds;
+      setLiveSubIntervalOverride(clampedInterval);
+      setBuzzerAnchorSeconds(anchorSec);
+
+      let latestPlannedSubs = activeFixture.matchSquad?.plannedInGameSubs || [];
+
+      if (clearRemainingSchedule && activeFixture.matchSquad) {
+        const preserved = latestPlannedSubs.filter(
+          (s) => s.period < activePeriod || Boolean(s.executed)
+        );
+        latestPlannedSubs = preserved;
+        await updateMatchSquad({
+          ...activeFixture.matchSquad,
+          plannedInGameSubs: preserved,
+        });
+      } else if (plansToApply && plansToApply.length > 0 && activeFixture.matchSquad) {
+        await applySuggestedPlansToSchedule(plansToApply, activePeriod);
+        latestPlannedSubs = plansToApply.flatMap((plan, pIdx) =>
+          plan.swaps.map((sw, sIdx) => ({
+            id: `sub_${plan.period}_${plan.periodMinute}_${pIdx}_${sIdx}`,
+            period: plan.period,
+            targetMinute: plan.periodMinute,
+            matchMinute: plan.minuteMark,
+            offPlayerId: sw.offPlayerId,
+            onPlayerId: sw.onPlayerId,
+            playerOutId: sw.offPlayerId,
+            playerInId: sw.onPlayerId,
+            position: sw.position,
+            executed: false,
+          }))
+        );
+      }
+
+      if (isTimerRunning) {
+        const scheduledCount = await scheduleLiveMatchAlarms({
+          fixture: activeFixture,
+          activePeriod,
+          currentElapsedSeconds: elapsedSeconds,
+          periodDurationSeconds,
+          plannedSubs: latestPlannedSubs,
+          playerMap,
+          subIntervalMinutes: clampedInterval,
+          buzzerAnchorSeconds: anchorSec,
+        });
+        setScheduledAlarmsCount(scheduledCount);
+      }
+
+      flashSync(`Sub schedule updated (${clampedInterval}m)`);
+    },
+    [
+      elapsedSeconds,
+      activeFixture,
+      activePeriod,
+      isTimerRunning,
+      periodDurationSeconds,
+      playerMap,
+      updateMatchSquad,
+      applySuggestedPlansToSchedule,
+      flashSync,
+    ]
+  );
 
   const executePlannedSub = useCallback(
     async (sub: PlannedInGameSub) => {
@@ -2357,8 +2555,12 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
         elapsedSeconds,
         periodDurationSeconds,
         scheduledAlarmsCount,
+        subIntervalMinutes,
+        buzzerAnchorSeconds,
         togglePeriodTimer,
         resetPeriodTimer,
+        restartRotationBuzzer,
+        reconfigureLiveSubSchedule,
         executePlannedSub,
         executeImmediateCustomSub,
         updateFixtureScore,
