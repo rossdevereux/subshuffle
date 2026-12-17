@@ -139,6 +139,8 @@ export interface PostMatchRecording {
   trackingMode: 'exact' | 'full_credit'; // 'full_credit' defaults all matchday players to 100% time
   playerMinutes: Record<string, number>; // playerId -> minutes played
   recordedAt?: string;
+  improvementFocusAreas?: string[]; // Canonical focus area IDs for next training session
+  customFocusAreas?: string[]; // Optional short coach-defined focus tags
   notes?: string;
 }
 

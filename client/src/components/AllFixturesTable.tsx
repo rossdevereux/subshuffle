@@ -323,6 +323,12 @@ export const AllFixturesTable: React.FC<AllFixturesTableProps> = ({ selectedSeas
                             {fixture.postMatchRecording && (
                               <span className="text-[9px] text-emerald-300 font-normal">
                                 {fixture.postMatchRecording.trackingMode === 'full_credit' ? '100% Credit' : 'Recorded'}
+                                {(() => {
+                                  const focusCount =
+                                    (fixture.postMatchRecording?.improvementFocusAreas?.length || 0) +
+                                    (fixture.postMatchRecording?.customFocusAreas?.length || 0);
+                                  return focusCount > 0 ? ` • ${focusCount} Focus` : '';
+                                })()}
                               </span>
                             )}
                           </div>

@@ -285,9 +285,10 @@ Keep track of match milestones on the touchline:
 
 ### Finalising Match Results
 When the match concludes:
-1. Tap **Finalise Match** in the live match modal.
-2. Confirm the final score line and verify that recorded substitution minutes match the touchline events.
-3. Locking the match writes all player minutes directly into your team's season-long statistics.
+1. Tap **Record Time** (or **Complete Match** on mobile) to open the post-match summary.
+2. Confirm the final score line, **Player(s) of the Match**, and verify that recorded substitution minutes match the touchline events.
+3. **Log Areas of Improvement & Coach Reflection:** Select any match weaknesses to revisit at your next training session (for example, *Throw-ins / Kick-ins*, *Defending Corners*, or *Attack-to-Defence Transition*), optionally add custom focus tags, and jot down private **Coach Match Thoughts & Training Notes**. These notes stay strictly private to your coaching team and are never included in WhatsApp parent summaries.
+4. Saving writes all player minutes directly into your team's season-long statistics and records your training focus areas on the completed fixture for future training session planning.
 
 ### Season Fair Play Equity Gauges
 Open the **Stats** tab at any point in the season:

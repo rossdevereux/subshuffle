@@ -33,7 +33,9 @@ import {
   Users,
   Shield,
   Layers,
+  Target,
 } from 'lucide-react';
+import { getMatchFocusAreaLabel } from '../utils/matchFocusAreas';
 
 export const FixtureManager: React.FC = () => {
   const { t } = useTranslation();
@@ -650,6 +652,25 @@ export const FixtureManager: React.FC = () => {
                         <span>{fixture.postMatchRecording?.trackingMode === 'full_credit' ? '100% Credit' : 'Exact Recorded'}</span>
                       </span>
                     )}
+                    {(() => {
+                      const presetAreas = fixture.postMatchRecording?.improvementFocusAreas || [];
+                      const customAreas = fixture.postMatchRecording?.customFocusAreas || [];
+                      const focusCount = presetAreas.length + customAreas.length;
+                      if (focusCount === 0) return null;
+                      const labels = [
+                        ...presetAreas.map(getMatchFocusAreaLabel),
+                        ...customAreas,
+                      ].join(', ');
+                      return (
+                        <span
+                          title={`Next training focus: ${labels}`}
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 flex items-center gap-1"
+                        >
+                          <Target className="w-2.5 h-2.5 text-amber-400" />
+                          <span>{focusCount} Training Focus</span>
+                        </span>
+                      );
+                    })()}
                     {typeof fixture.homeScore === 'number' && typeof fixture.awayScore === 'number' && (
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex items-center gap-1 ${

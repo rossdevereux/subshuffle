@@ -2,13 +2,21 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
+  TextInput,
   StyleSheet,
   ScrollView,
   Pressable,
   Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { GoalScorer, SuggestedSubPlan, SubsPerWindowOption, getFixturePotmIds } from '@subshuffle/shared';
+import {
+  GoalScorer,
+  SuggestedSubPlan,
+  SubsPerWindowOption,
+  MATCH_FOCUS_AREAS,
+  MATCH_FOCUS_AREA_CATEGORIES,
+  getFixturePotmIds,
+} from '@subshuffle/shared';
 import { useMobileMatchday } from '../src/context/MobileMatchdayContext';
 
 function formatStopwatch(seconds: number): string {
@@ -51,6 +59,16 @@ export default function LiveMatchScreen() {
   const [completeModalOpen, setCompleteModalOpen] = useState(false);
   const [selectedPotmIds, setSelectedPotmIds] = useState<string[]>(() =>
     getFixturePotmIds(activeFixture)
+  );
+  const [selectedFocusAreas, setSelectedFocusAreas] = useState<string[]>(
+    () => activeFixture.postMatchRecording?.improvementFocusAreas || []
+  );
+  const [customFocusAreas, setCustomFocusAreas] = useState<string[]>(
+    () => activeFixture.postMatchRecording?.customFocusAreas || []
+  );
+  const [customFocusInput, setCustomFocusInput] = useState<string>('');
+  const [coachNotes, setCoachNotes] = useState<string>(
+    () => activeFixture.postMatchRecording?.notes || ''
   );
   const [showWholeMatchSubList, setShowWholeMatchSubList] = useState<boolean>(false);
   const [scheduleConfigModalOpen, setScheduleConfigModalOpen] = useState<boolean>(false);
@@ -104,10 +122,14 @@ export default function LiveMatchScreen() {
   const handleFinishMatch = async () => {
     await updateFixtureScore(homeScore, awayScore, activeFixture.scorers, 'Completed', false);
     await setPlayerOfTheMatch(selectedPotmIds);
+    const trimmedNotes = coachNotes.trim();
     await savePostMatchRecording({
       trackingMode: 'full_credit',
       actualMinutesByPlayer: {},
       recordedAt: new Date().toISOString(),
+      ...(selectedFocusAreas.length > 0 ? { improvementFocusAreas: selectedFocusAreas } : {}),
+      ...(customFocusAreas.length > 0 ? { customFocusAreas } : {}),
+      ...(trimmedNotes ? { notes: trimmedNotes } : {}),
     });
     setCompleteModalOpen(false);
     router.back();
@@ -408,6 +430,10 @@ export default function LiveMatchScreen() {
         style={styles.completeMatchBtn}
         onPress={() => {
           setSelectedPotmIds(getFixturePotmIds(activeFixture));
+          setSelectedFocusAreas(activeFixture.postMatchRecording?.improvementFocusAreas || []);
+          setCustomFocusAreas(activeFixture.postMatchRecording?.customFocusAreas || []);
+          setCustomFocusInput('');
+          setCoachNotes(activeFixture.postMatchRecording?.notes || '');
           setCompleteModalOpen(true);
         }}
       >
@@ -545,50 +571,146 @@ export default function LiveMatchScreen() {
         </View>
       </Modal>
 
-      {/* Complete Match & Award Joint POTM Modal */}
+      {/* Complete Match, Joint POTM & Post-Match Focus Areas Modal */}
       <Modal visible={completeModalOpen} transparent animationType="slide">
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>
-              🏁 Full Time ({homeScore} - {awayScore}) — Award POTM
-            </Text>
-            <Text style={styles.subHint}>
-              Select one or multiple joint Players of the Match:
-            </Text>
-            <View style={styles.pillGrid}>
-              {players.map((p) => {
-                const selected = selectedPotmIds.includes(p.id);
-                return (
-                  <Pressable
-                    key={p.id}
-                    style={[styles.playerChip, selected && styles.playerChipSelected]}
-                    onPress={() =>
-                      setSelectedPotmIds((prev) =>
-                        prev.includes(p.id)
-                          ? prev.filter((id) => id !== p.id)
-                          : [...prev, p.id]
-                      )
-                    }
-                  >
-                    <Text style={styles.playerChipText}>
-                      {selected ? '🏆 ' : ''}
-                      {p.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <Pressable style={styles.finishConfirmBtn} onPress={handleFinishMatch}>
-              <Text style={styles.finishConfirmText}>
-                ✅ Save Final Result, POTM & Player Minutes
+          <View style={[styles.modalCard, { maxHeight: '88%' }]}>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalTitle}>
+                🏁 Full Time ({homeScore} - {awayScore}) — Complete Match
               </Text>
-            </Pressable>
-            <Pressable
-              style={styles.cancelBtn}
-              onPress={() => setCompleteModalOpen(false)}
-            >
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </Pressable>
+              <Text style={styles.subHint}>
+                Select one or multiple joint Players of the Match:
+              </Text>
+              <View style={styles.pillGrid}>
+                {players.map((p) => {
+                  const selected = selectedPotmIds.includes(p.id);
+                  return (
+                    <Pressable
+                      key={p.id}
+                      style={[styles.playerChip, selected && styles.playerChipSelected]}
+                      onPress={() =>
+                        setSelectedPotmIds((prev) =>
+                          prev.includes(p.id)
+                            ? prev.filter((id) => id !== p.id)
+                            : [...prev, p.id]
+                        )
+                      }
+                    >
+                      <Text style={styles.playerChipText}>
+                        {selected ? '🏆 ' : ''}
+                        {p.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.sectionTitle, { fontSize: 13, marginTop: 6, marginBottom: 4 }]}>
+                🎯 Areas of Improvement (Next Training Focus)
+              </Text>
+              <Text style={styles.subHint}>
+                Tap areas to focus on at the next training session (private to coaches):
+              </Text>
+              {MATCH_FOCUS_AREA_CATEGORIES.map((category) => (
+                <View key={category} style={{ marginBottom: 8 }}>
+                  <Text style={styles.focusCategoryLabel}>{category}</Text>
+                  <View style={styles.pillGrid}>
+                    {MATCH_FOCUS_AREAS.filter((a) => a.category === category).map((area) => {
+                      const isSelected = selectedFocusAreas.includes(area.id);
+                      return (
+                        <Pressable
+                          key={area.id}
+                          style={[
+                            styles.playerChip,
+                            { minHeight: 44, justifyContent: 'center' },
+                            isSelected && styles.playerChipSelected,
+                          ]}
+                          onPress={() =>
+                            setSelectedFocusAreas((prev) =>
+                              prev.includes(area.id)
+                                ? prev.filter((id) => id !== area.id)
+                                : [...prev, area.id]
+                            )
+                          }
+                        >
+                          <Text style={styles.playerChipText}>
+                            {isSelected ? '✓ ' : ''}
+                            {area.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ))}
+
+              {customFocusAreas.length > 0 && (
+                <View style={styles.pillGrid}>
+                  {customFocusAreas.map((tag) => (
+                    <Pressable
+                      key={tag}
+                      style={[styles.playerChip, styles.playerChipSelected]}
+                      onPress={() =>
+                        setCustomFocusAreas((prev) => prev.filter((item) => item !== tag))
+                      }
+                    >
+                      <Text style={styles.playerChipText}>{tag} ✕</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+
+              <View style={styles.customFocusRow}>
+                <TextInput
+                  style={styles.customFocusInput}
+                  value={customFocusInput}
+                  onChangeText={setCustomFocusInput}
+                  maxLength={60}
+                  placeholder="Custom focus (e.g. Back-post marking)"
+                  placeholderTextColor="#64748b"
+                />
+                <Pressable
+                  style={styles.customFocusAddBtn}
+                  onPress={() => {
+                    const cleaned = customFocusInput.trim().slice(0, 60).trim();
+                    if (!cleaned || customFocusAreas.length >= 10) return;
+                    if (!customFocusAreas.some((t) => t.toLowerCase() === cleaned.toLowerCase())) {
+                      setCustomFocusAreas((prev) => [...prev, cleaned]);
+                    }
+                    setCustomFocusInput('');
+                  }}
+                >
+                  <Text style={styles.customFocusAddText}>+ Add</Text>
+                </Pressable>
+              </View>
+
+              <Text style={[styles.sectionTitle, { fontSize: 13, marginTop: 10, marginBottom: 4 }]}>
+                📝 Coach Match Thoughts (Private)
+              </Text>
+              <TextInput
+                style={styles.coachNotesInput}
+                value={coachNotes}
+                onChangeText={setCoachNotes}
+                maxLength={2000}
+                multiline
+                numberOfLines={3}
+                placeholder="e.g. Conceded from corners and rushed throw-ins under pressure..."
+                placeholderTextColor="#64748b"
+              />
+
+              <Pressable style={styles.finishConfirmBtn} onPress={handleFinishMatch}>
+                <Text style={styles.finishConfirmText}>
+                  ✅ Save Result, Focus Areas &amp; Minutes
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.cancelBtn}
+                onPress={() => setCompleteModalOpen(false)}
+              >
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </Pressable>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -1207,5 +1329,54 @@ const styles = StyleSheet.create({
     color: '#e2e8f0',
     fontWeight: '800',
     fontSize: 12,
+  },
+  focusCategoryLabel: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    marginBottom: 4,
+  },
+  customFocusRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 6,
+  },
+  customFocusInput: {
+    flex: 1,
+    minHeight: 44,
+    backgroundColor: '#020617',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    color: '#f8fafc',
+    fontSize: 12,
+  },
+  customFocusAddBtn: {
+    minHeight: 44,
+    backgroundColor: '#1e293b',
+    borderWidth: 1,
+    borderColor: '#f59e0b',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+  },
+  customFocusAddText: {
+    color: '#fcd34d',
+    fontWeight: '800',
+    fontSize: 12,
+  },
+  coachNotesInput: {
+    minHeight: 74,
+    backgroundColor: '#020617',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 10,
+    padding: 10,
+    color: '#f8fafc',
+    fontSize: 12,
+    textAlignVertical: 'top',
+    marginBottom: 14,
   },
 });

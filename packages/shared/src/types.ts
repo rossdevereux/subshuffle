@@ -201,6 +201,8 @@ export interface PostMatchRecording {
   actualMinutesByPlayer: Record<string, number>;
   playerMinutes?: Record<string, number>;
   recordedAt: string;
+  improvementFocusAreas?: string[];
+  customFocusAreas?: string[];
   notes?: string;
 }
 

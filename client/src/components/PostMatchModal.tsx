@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useMatchday } from '../context/MatchdayContext';
 import { Fixture, PostMatchRecording } from '../types';
 import {
@@ -11,7 +11,14 @@ import {
   Users,
   Award,
   Sparkles,
+  Target,
+  Plus,
 } from 'lucide-react';
+import {
+  MATCH_FOCUS_AREAS,
+  MATCH_FOCUS_AREA_CATEGORIES,
+  getMatchFocusAreaLabel,
+} from '../utils/matchFocusAreas';
 
 interface PostMatchModalProps {
   fixture: Fixture | null;
@@ -33,12 +40,44 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
   const [trackingMode, setTrackingMode] = useState<'exact' | 'full_credit'>('full_credit');
   const [playerMinutes, setPlayerMinutes] = useState<Record<string, number>>({});
   const [playerOfTheMatchIds, setPlayerOfTheMatchIds] = useState<string[]>([]);
+  const [improvementFocusAreas, setImprovementFocusAreas] = useState<string[]>([]);
+  const [customFocusAreas, setCustomFocusAreas] = useState<string[]>([]);
+  const [customAreaInput, setCustomAreaInput] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const lastSyncKeyRef = useRef<string>('');
+  const lastFixtureIdRef = useRef<string>('');
+  const hasUserEditedRef = useRef<boolean>(false);
+
+  // Reset edit guard whenever modal closes or fixture ID changes
+  useEffect(() => {
+    if (!isOpen) {
+      lastSyncKeyRef.current = '';
+      hasUserEditedRef.current = false;
+    }
+  }, [isOpen]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   // Initialize from fixture existing postMatchRecording or default calculated minutes
+  const syncKey = `${fixture?.id || ''}:${fixture?.postMatchRecording?.recordedAt || ''}`;
   useEffect(() => {
-    if (!fixture || !fixture.matchSquad) return;
+    if (!isOpen || !fixture || !fixture.matchSquad) return;
+    if (lastSyncKeyRef.current === syncKey) return;
+    if (hasUserEditedRef.current && lastFixtureIdRef.current === fixture.id) return;
+
+    lastSyncKeyRef.current = syncKey;
+    lastFixtureIdRef.current = fixture.id;
 
     const initialPotmIds =
       fixture.playerOfTheMatchIds && fixture.playerOfTheMatchIds.length > 0
@@ -51,6 +90,9 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
     if (fixture.postMatchRecording) {
       setTrackingMode(fixture.postMatchRecording.trackingMode);
       setPlayerMinutes(fixture.postMatchRecording.playerMinutes || {});
+      setImprovementFocusAreas(fixture.postMatchRecording.improvementFocusAreas || []);
+      setCustomFocusAreas(fixture.postMatchRecording.customFocusAreas || []);
+      setCustomAreaInput('');
       setNotes(fixture.postMatchRecording.notes || '');
     } else {
       // Default: full credit mode, with default minutes calculated from lineup
@@ -69,9 +111,12 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
       });
 
       setPlayerMinutes(initialMinutes);
+      setImprovementFocusAreas([]);
+      setCustomFocusAreas([]);
+      setCustomAreaInput('');
       setNotes('');
     }
-  }, [fixture, settings.periodDurationMinutes]);
+  }, [isOpen, syncKey, fixture, settings.periodDurationMinutes]);
 
   if (!isOpen || !fixture || !fixture.matchSquad) return null;
 
@@ -81,23 +126,53 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
     .filter(Boolean);
 
   const handleMinuteChange = (playerId: string, mins: number) => {
+    hasUserEditedRef.current = true;
     setPlayerMinutes((prev) => ({
       ...prev,
       [playerId]: Math.max(0, Math.min(totalMatchMinutes, mins)),
     }));
   };
 
+  const toggleFocusArea = (areaId: string) => {
+    hasUserEditedRef.current = true;
+    setImprovementFocusAreas((prev) =>
+      prev.includes(areaId) ? prev.filter((id) => id !== areaId) : [...prev, areaId]
+    );
+  };
+
+  const handleAddCustomFocusArea = () => {
+    const cleaned = customAreaInput.trim().slice(0, 60).trim();
+    if (!cleaned) return;
+    if (customFocusAreas.length >= 10) return;
+    hasUserEditedRef.current = true;
+    const exists = customFocusAreas.some((t) => t.toLowerCase() === cleaned.toLowerCase());
+    if (!exists) {
+      setCustomFocusAreas((prev) => [...prev, cleaned]);
+    }
+    setCustomAreaInput('');
+  };
+
+  const handleRemoveCustomFocusArea = (tag: string) => {
+    hasUserEditedRef.current = true;
+    setCustomFocusAreas((prev) => prev.filter((t) => t !== tag));
+  };
+
+  const totalFocusCount = improvementFocusAreas.length + customFocusAreas.length;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
+      const trimmedNotes = notes.trim();
       const recording: PostMatchRecording = {
         trackingMode,
         playerMinutes: trackingMode === 'full_credit'
           ? Object.fromEntries(fixture.matchSquad!.selectedPlayerIds.map((id) => [id, totalMatchMinutes]))
           : playerMinutes,
         recordedAt: new Date().toISOString(),
-        notes: notes.trim(),
+        ...(improvementFocusAreas.length > 0 ? { improvementFocusAreas } : {}),
+        ...(customFocusAreas.length > 0 ? { customFocusAreas } : {}),
+        ...(trimmedNotes ? { notes: trimmedNotes } : {}),
       };
 
       await savePostMatchRecording(fixture.id, recording);
@@ -158,7 +233,10 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               {/* Option A: Full Credit 100% */}
               <div
-                onClick={() => setTrackingMode('full_credit')}
+                onClick={() => {
+                  hasUserEditedRef.current = true;
+                  setTrackingMode('full_credit');
+                }}
                 className={`p-3.5 rounded-xl border transition cursor-pointer space-y-1.5 ${
                   trackingMode === 'full_credit'
                     ? 'bg-emerald-950/30 border-emerald-500/60 ring-1 ring-emerald-500/30'
@@ -185,7 +263,10 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
 
               {/* Option B: Exact Pitch Minutes */}
               <div
-                onClick={() => setTrackingMode('exact')}
+                onClick={() => {
+                  hasUserEditedRef.current = true;
+                  setTrackingMode('exact');
+                }}
                 className={`p-3.5 rounded-xl border transition cursor-pointer space-y-1.5 ${
                   trackingMode === 'exact'
                     ? 'bg-sky-950/30 border-sky-500/60 ring-1 ring-sky-500/30'
@@ -299,7 +380,10 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setPlayerOfTheMatchIds([])}
+                      onClick={() => {
+                        hasUserEditedRef.current = true;
+                        setPlayerOfTheMatchIds([]);
+                      }}
                       className="text-[10px] font-semibold text-slate-400 hover:text-white underline cursor-pointer"
                     >
                       Clear
@@ -320,13 +404,14 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
                     key={p.id}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() =>
+                    onClick={() => {
+                      hasUserEditedRef.current = true;
                       setPlayerOfTheMatchIds((prev) =>
                         prev.includes(p.id)
                           ? prev.filter((id) => id !== p.id)
                           : [...prev, p.id]
-                      )
-                    }
+                      );
+                    }}
                     className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer ${
                       isSelected
                         ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50 ring-1 ring-emerald-500/30 shadow-sm'
@@ -344,16 +429,150 @@ export const PostMatchModal: React.FC<PostMatchModalProps> = ({
             </div>
           </div>
 
-          {/* Optional Coach Notes */}
+          {/* Areas of Improvement (Next Training Focus) */}
+          <div
+            data-testid="post-match-focus-areas"
+            className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-white font-bold text-xs flex items-center gap-1.5">
+                <Target className="w-4 h-4 text-amber-400" />
+                <span>Areas of Improvement (Next Training Focus)</span>
+              </span>
+              <div className="flex items-center gap-2">
+                {totalFocusCount > 0 && (
+                  <>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      {totalFocusCount} Selected
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hasUserEditedRef.current = true;
+                        setImprovementFocusAreas([]);
+                        setCustomFocusAreas([]);
+                      }}
+                      className="text-[10px] font-semibold text-slate-400 hover:text-white underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Select areas from today&apos;s match to work on in the next training session (private to coaches).
+            </p>
+
+            <div className="space-y-3">
+              {MATCH_FOCUS_AREA_CATEGORIES.map((category) => {
+                const categoryAreas = MATCH_FOCUS_AREAS.filter((a) => a.category === category);
+                return (
+                  <div key={category} className="space-y-1.5">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {category}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {categoryAreas.map((area) => {
+                        const isSelected = improvementFocusAreas.includes(area.id);
+                        return (
+                          <button
+                            key={area.id}
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => toggleFocusArea(area.id)}
+                            className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-amber-500/20 text-amber-200 border-amber-500/50 ring-1 ring-amber-500/30 shadow-sm'
+                                : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700 hover:text-white'
+                            }`}
+                          >
+                            {area.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Custom Focus Area Tags */}
+            <div className="pt-2 border-t border-slate-800/80 space-y-2">
+              {customFocusAreas.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {customFocusAreas.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-500/15 text-sky-200 border border-sky-500/30 text-xs font-semibold"
+                    >
+                      <span>{tag}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCustomFocusArea(tag)}
+                        aria-label={`Remove custom focus area ${tag}`}
+                        className="text-sky-300 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <input
+                  id="custom-focus-area-input"
+                  type="text"
+                  maxLength={60}
+                  value={customAreaInput}
+                  onChange={(e) => setCustomAreaInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomFocusArea();
+                    }
+                  }}
+                  placeholder="Add custom focus area (e.g. Back-post marking)..."
+                  aria-label="Add custom focus area"
+                  className="flex-1 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-amber-500"
+                />
+                <button
+                  type="button"
+                  disabled={!customAreaInput.trim() || customFocusAreas.length >= 10}
+                  onClick={handleAddCustomFocusArea}
+                  className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-amber-300 border border-slate-700 font-bold text-xs flex items-center gap-1 transition cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Coach Match Thoughts & Training Notes */}
           <div>
-            <label className="block text-slate-400 font-semibold mb-1 text-[11px]">
-              Post-Match Coach Notes (Optional)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label
+                htmlFor="post-match-coach-notes"
+                className="block text-slate-300 font-semibold text-[11px]"
+              >
+                Coach Match Thoughts &amp; Training Notes (Optional)
+              </label>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+                Private to coaches
+              </span>
+            </div>
             <textarea
+              id="post-match-coach-notes"
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="e.g. Great teamwork in 2nd half; rotated Alex into midfield after knock."
-              rows={2}
+              onChange={(e) => {
+                hasUserEditedRef.current = true;
+                setNotes(e.target.value);
+              }}
+              maxLength={2000}
+              placeholder="e.g. Struggled defending corners and rushed throw-ins under pressure. Practice set-piece marking and throw-in support next training."
+              rows={3}
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-indigo-500 font-medium"
             />
           </div>
