@@ -21,6 +21,8 @@ import {
   getFixturePotmIds,
   autoCompletePastFixturesList,
   selectNearestActiveFixture,
+  TrainingSession,
+  TeamImprovementTrends,
 } from '@subshuffle/shared';
 import {
   triggerTouchlineHaptic,
@@ -329,6 +331,9 @@ interface MobileMatchdayContextType {
   // Dashboard, Stats, Exports & Support
   dashboardSummary: SeasonDashboardSummary | null;
   matchStats: MatchPlayerStats[];
+  trainingSessions: TrainingSession[];
+  improvementTrends: TeamImprovementTrends | null;
+  refreshTrainingSessions: (lookback?: '1' | '3' | '5' | 'all') => Promise<void>;
   shareFixtureToWhatsApp: () => Promise<void>;
   exportFixturePdf: () => Promise<void>;
   submitSupportTicket: (category: string, summary: string, description: string) => Promise<string>;
@@ -363,6 +368,8 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
 
   const [dashboardSummary, setDashboardSummary] = useState<SeasonDashboardSummary | null>(null);
   const [matchStats, setMatchStats] = useState<MatchPlayerStats[]>([]);
+  const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>([]);
+  const [improvementTrends, setImprovementTrends] = useState<TeamImprovementTrends | null>(null);
 
   const clearMessages = useCallback(() => {
     setSyncMessage(null);
@@ -471,7 +478,7 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
   const fetchTeamWorkspace = useCallback(
     async (team: Team, userObj?: MobileAuthUser | null, preferredFixtureId?: string) => {
       try {
-        const [playersRes, fixturesRes, dashRes] = await Promise.all([
+        const [playersRes, fixturesRes, dashRes, trainRes] = await Promise.all([
           authFetch(`/api/players?teamId=${encodeURIComponent(team.id)}`, {}, userObj),
           authFetch(`/api/fixtures?teamId=${encodeURIComponent(team.id)}`, {}, userObj),
           authFetch(
@@ -481,6 +488,11 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
             {},
             userObj
           ),
+          authFetch(
+            `/api/teams/${encodeURIComponent(team.id)}/training-sessions?lookback=5`,
+            {},
+            userObj
+          ).catch(() => null),
         ]);
 
         let normalizedPlayers: Player[] = [];
@@ -527,11 +539,41 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
             normalizeDashboardSummary(null, normalizedFixtures, normalizedPlayers)
           );
         }
+
+        if (trainRes && trainRes.ok) {
+          const rawTrain = await trainRes.json();
+          setTrainingSessions(Array.isArray(rawTrain.sessions) ? rawTrain.sessions : []);
+          setImprovementTrends(rawTrain.trends || null);
+        } else {
+          setTrainingSessions([]);
+          setImprovementTrends(null);
+        }
       } catch (err: any) {
         setErrorMessage(err?.message || 'Failed to load team workspace');
       }
     },
     [authFetch]
+  );
+
+  const refreshTrainingSessions = useCallback(
+    async (lookback: '1' | '3' | '5' | 'all' = '5') => {
+      if (!activeTeam?.id || !currentUser) return;
+      try {
+        const res = await authFetch(
+          `/api/teams/${encodeURIComponent(activeTeam.id)}/training-sessions?lookback=${encodeURIComponent(lookback)}`,
+          {},
+          currentUser
+        );
+        if (res.ok) {
+          const data = await res.json();
+          setTrainingSessions(Array.isArray(data.sessions) ? data.sessions : []);
+          setImprovementTrends(data.trends || null);
+        }
+      } catch (_) {
+        // Keep current cached state on network failure
+      }
+    },
+    [activeTeam?.id, currentUser, authFetch]
   );
 
   // Refresh all teams + active workspace
@@ -2568,6 +2610,9 @@ export const MobileMatchdayProvider: React.FC<{ children: React.ReactNode }> = (
 
         dashboardSummary,
         matchStats,
+        trainingSessions,
+        improvementTrends,
+        refreshTrainingSessions,
         shareFixtureToWhatsApp,
         exportFixturePdf,
         submitSupportTicket,

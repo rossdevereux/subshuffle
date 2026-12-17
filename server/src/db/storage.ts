@@ -20,6 +20,7 @@ import {
   LiveMatchState,
   PaymentRecord,
   StripeEventRecord,
+  TrainingSession,
 } from '../types.js';
 import { autoCompletePastFixture } from '../services/rotationService.js';
 
@@ -502,6 +503,7 @@ interface DataStore {
   adminUsers?: AdminUser[];
   stripeEvents?: Record<string, StripeEventRecord>;
   userPayments?: Record<string, PaymentRecord[]>;
+  trainingSessions?: TrainingSession[];
 }
 
 /**
@@ -573,6 +575,7 @@ export class StorageManager {
       adminUsers: [],
       stripeEvents: {},
       userPayments: {},
+      trainingSessions: [],
     };
     if (customFirestore !== undefined) {
       this.firestoreInstance = customFirestore;
@@ -627,6 +630,7 @@ export class StorageManager {
             adminUsers: parsed.adminUsers || [],
             stripeEvents: parsed.stripeEvents || {},
             userPayments: parsed.userPayments || {},
+            trainingSessions: parsed.trainingSessions || [],
           };
           console.log(` Loaded ${this.memoryStore.teams.length} teams, ${this.memoryStore.players.length} players, and ${this.memoryStore.fixtures.length} fixtures from file.`);
           return;
@@ -763,14 +767,27 @@ export class StorageManager {
     await this.ensureInitialized();
     const prevLen = this.memoryStore.teams.length;
     this.memoryStore.teams = this.memoryStore.teams.filter((t) => t.id !== id);
-    // Also remove associated players and fixtures
+    // Also remove associated players, fixtures, and training sessions
     this.memoryStore.players = this.memoryStore.players.filter((p) => p.teamId !== id);
     this.memoryStore.fixtures = this.memoryStore.fixtures.filter((f) => f.teamId !== id);
+    if (this.memoryStore.trainingSessions) {
+      this.memoryStore.trainingSessions = this.memoryStore.trainingSessions.filter(
+        (ts) => ts.teamId !== id
+      );
+    }
     this.saveToFile();
 
     if (this.isFirestoreAvailable && this.firestoreInstance) {
       try {
         await this.firestoreInstance.collection('teams').doc(id).delete();
+        const tsSnap = await this.firestoreInstance
+          .collection('trainingSessions')
+          .where('teamId', '==', id)
+          .get()
+          .catch(() => ({ docs: [] }));
+        for (const doc of tsSnap.docs) {
+          await doc.ref.delete().catch(() => {});
+        }
       } catch (err) {
         console.error('Firestore delete error:', err);
       }
@@ -1591,6 +1608,13 @@ export class StorageManager {
     this.memoryStore.fixtures = this.memoryStore.fixtures.filter((f) => !ownedTeamIds.has(f.teamId));
     const deletedFixtures = initialFixturesCount - this.memoryStore.fixtures.length;
 
+    // 4b. Remove training sessions belonging to owned teams
+    if (this.memoryStore.trainingSessions) {
+      this.memoryStore.trainingSessions = this.memoryStore.trainingSessions.filter(
+        (ts) => !ownedTeamIds.has(ts.teamId)
+      );
+    }
+
     // 5. Invalidate season summary caches for owned teams
     for (const teamId of ownedTeamIds) {
       this.invalidateSeasonSummary(teamId);
@@ -1666,6 +1690,14 @@ export class StorageManager {
         for (const teamId of ownedTeamIds) {
           const fSnap = await this.firestoreInstance.collection('fixtures').where('teamId', '==', teamId).get().catch(() => ({ docs: [] }));
           for (const doc of fSnap.docs) {
+            await doc.ref.delete().catch(() => {});
+          }
+          const tsSnap = await this.firestoreInstance
+            .collection('trainingSessions')
+            .where('teamId', '==', teamId)
+            .get()
+            .catch(() => ({ docs: [] }));
+          for (const doc of tsSnap.docs) {
             await doc.ref.delete().catch(() => {});
           }
         }
@@ -2037,6 +2069,98 @@ export class StorageManager {
       players: this.memoryStore.players.length,
       fixtures: this.memoryStore.fixtures.length,
     };
+  }
+
+  // ================= Training Sessions CRUD (Scoped by teamId, Coach-Private) =================
+  async getTrainingSessions(teamId: string): Promise<TrainingSession[]> {
+    await this.ensureInitialized();
+    if (this.isFirestoreAvailable && this.firestoreInstance) {
+      try {
+        const snap = await this.firestoreInstance
+          .collection('trainingSessions')
+          .where('teamId', '==', teamId)
+          .get();
+        if (!snap.empty) {
+          const sessions: TrainingSession[] = snap.docs.map((doc: any) => ({
+            id: doc.id,
+            ...doc.data(),
+          }));
+          return sessions.sort((a, b) =>
+            (b.date || b.updatedAt || '').localeCompare(a.date || a.updatedAt || '')
+          );
+        }
+        return [];
+      } catch (err) {
+        console.warn('Firestore getTrainingSessions error, falling back to memory:', err);
+      }
+    }
+
+    const list = (this.memoryStore.trainingSessions || []).filter((ts) => ts.teamId === teamId);
+    return [...list].sort((a, b) =>
+      (b.date || b.updatedAt || '').localeCompare(a.date || a.updatedAt || '')
+    );
+  }
+
+  async getTrainingSessionById(id: string): Promise<TrainingSession | null> {
+    await this.ensureInitialized();
+    if (this.isFirestoreAvailable && this.firestoreInstance) {
+      try {
+        const doc = await this.firestoreInstance.collection('trainingSessions').doc(id).get();
+        if (doc.exists) {
+          return { id: doc.id, ...doc.data() } as TrainingSession;
+        }
+      } catch (err) {
+        console.warn('Firestore getTrainingSessionById error, using fallback:', err);
+      }
+    }
+    return (this.memoryStore.trainingSessions || []).find((ts) => ts.id === id) || null;
+  }
+
+  async saveTrainingSession(session: TrainingSession): Promise<TrainingSession> {
+    await this.ensureInitialized();
+    if (!this.memoryStore.trainingSessions) {
+      this.memoryStore.trainingSessions = [];
+    }
+    const idx = this.memoryStore.trainingSessions.findIndex((ts) => ts.id === session.id);
+    if (idx >= 0) {
+      this.memoryStore.trainingSessions[idx] = session;
+    } else {
+      this.memoryStore.trainingSessions.unshift(session);
+    }
+    this.saveToFile();
+
+    if (this.isFirestoreAvailable && this.firestoreInstance) {
+      try {
+        await this.firestoreInstance
+          .collection('trainingSessions')
+          .doc(session.id)
+          .set(cleanUndefined(session));
+      } catch (err) {
+        console.error('Firestore saveTrainingSession error:', err);
+      }
+    }
+    return session;
+  }
+
+  async deleteTrainingSession(id: string): Promise<boolean> {
+    await this.ensureInitialized();
+    if (!this.memoryStore.trainingSessions) {
+      this.memoryStore.trainingSessions = [];
+    }
+    const prevLen = this.memoryStore.trainingSessions.length;
+    this.memoryStore.trainingSessions = this.memoryStore.trainingSessions.filter(
+      (ts) => ts.id !== id
+    );
+    this.saveToFile();
+
+    if (this.isFirestoreAvailable && this.firestoreInstance) {
+      try {
+        await this.firestoreInstance.collection('trainingSessions').doc(id).delete();
+      } catch (err) {
+        console.error('Firestore deleteTrainingSession error:', err);
+      }
+    }
+    return this.memoryStore.trainingSessions.length < prevLen;
   }
 }
 

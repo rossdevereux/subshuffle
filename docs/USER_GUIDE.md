@@ -39,6 +39,7 @@ This guide walks you through every stage of your season, from your initial team 
   - [Logging Goals, Scorers & Awards](#logging-goals-scorers--awards)
 - [6. Post-Match & Fair Play Analytics](#6-post-match--fair-play-analytics)
   - [Finalising Match Results](#finalising-match-results)
+  - [Training Session Designer](#training-session-designer)
   - [Season Fair Play Equity Gauges](#season-fair-play-equity-gauges)
   - [Team Dashboard, Awards & Leaderboards](#team-dashboard-awards--leaderboards)
   - [Official Referee PDF Match Sheets](#official-referee-pdf-match-sheets)
@@ -289,6 +290,14 @@ When the match concludes:
 2. Confirm the final score line, **Player(s) of the Match**, and verify that recorded substitution minutes match the touchline events.
 3. **Log Areas of Improvement & Coach Reflection:** Select any match weaknesses to revisit at your next training session (for example, *Throw-ins / Kick-ins*, *Defending Corners*, or *Attack-to-Defence Transition*), optionally add custom focus tags, and jot down private **Coach Match Thoughts & Training Notes**. These notes stay strictly private to your coaching team and are never included in WhatsApp parent summaries.
 4. Saving writes all player minutes directly into your team's season-long statistics and records your training focus areas on the completed fixture for future training session planning.
+
+### Training Session Designer
+Open the **Training** tab (or tap **Plan Training** directly on a completed fixture card) to bridge weekend matches into midweek training:
+1. **Spot Recurring Priorities Across Games:** Filter your post-match improvement areas across the **Last Match**, **Last 3**, **Last 5**, or **Full Season** to see which areas came up most often and when you **Last trained** them in a completed session.
+2. **Review Private Coach Match Thoughts:** Expand **Recent Coach Match Thoughts** to re-read your post-match reflections without ever exposing notes or training plans to parents.
+3. **Generate an FA 4-Part Training Plan:** Select focus areas and expected player numbers, then tap **Generate Starter Session** to pre-fill **Arrival / Warm-Up**, **Technical / Skill Practice**, **Conditioned Game**, and **Free Play & Debrief** blocks tailored to your team's age group and squad size.
+4. **Find & Attach FA Learning Sessions:** Use the recommended FA age-phase filter and 1-tap keyword copy tool to search **England Football Learning** (`https://learn.englandfootball.com/sessions`), then paste `https://` video or session links directly onto any block.
+5. **Take Your Plan Pitchside:** Copy a private coach training sheet, print your plan, or open **Pitchside Training Plan** inside the SubShuffle mobile app to tick off blocks on the grass.
 
 ### Season Fair Play Equity Gauges
 Open the **Stats** tab at any point in the season:

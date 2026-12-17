@@ -61,6 +61,7 @@ export const en = {
     matrix: 'Rotation Matrix',
     squad: 'Squad & Attendance',
     fixtures: 'Fixtures & Results',
+    training: 'Training',
     stats: 'Fair Play & Minutes',
     dashboard: 'Team Dashboard',
     teams: 'Teams & Sharing',

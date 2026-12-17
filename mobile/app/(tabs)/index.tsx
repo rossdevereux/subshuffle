@@ -7,6 +7,7 @@ import {
   Pressable,
   Modal,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import Svg, { Rect, Circle, Line } from 'react-native-svg';
 import {
   GoalScorer,
@@ -24,6 +25,7 @@ function formatStopwatch(seconds: number): string {
 }
 
 export default function TouchlineLiveMatchConsoleScreen() {
+  const router = useRouter();
   const {
     activeTeam,
     activeFixture,
@@ -676,6 +678,15 @@ export default function TouchlineLiveMatchConsoleScreen() {
           <Text style={styles.exportBtnText}>📄 Export Match PDF</Text>
         </Pressable>
       </View>
+
+      <Pressable
+        style={styles.trainingPlanBtn}
+        onPress={() => router.push('/training')}
+      >
+        <Text style={styles.trainingPlanBtnText}>
+          📋 Pitchside Training Plan &amp; FA Session Checklist
+        </Text>
+      </Pressable>
 
       {/* MODAL 1: Live Ad-Hoc Custom Substitution */}
       <Modal visible={customLiveSubModalOpen} transparent animationType="slide">
@@ -1639,6 +1650,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#334155',
+  },
+  trainingPlanBtn: {
+    marginTop: 10,
+    backgroundColor: '#f59e0b',
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  trainingPlanBtnText: {
+    color: '#0f172a',
+    fontWeight: '900',
+    fontSize: 13,
   },
   exportBtnText: {
     color: '#f8fafc',

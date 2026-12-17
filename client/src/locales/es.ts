@@ -61,6 +61,7 @@ export const es = {
     matrix: 'Matriz de Rotación',
     squad: 'Plantilla y Asistencia',
     fixtures: 'Partidos y Resultados',
+    training: 'Entrenamiento',
     stats: 'Juego Limpio y Minutos',
     dashboard: 'Panel de Equipo',
     teams: 'Equipos y Colaboración',

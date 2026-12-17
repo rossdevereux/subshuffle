@@ -878,6 +878,22 @@ export const FixtureManager: React.FC = () => {
                     <span>Post-Match</span>
                   </button>
                 )}
+
+                {((fixture.postMatchRecording?.improvementFocusAreas?.length || 0) > 0 ||
+                  (fixture.postMatchRecording?.customFocusAreas?.length || 0) > 0 ||
+                  Boolean(fixture.postMatchRecording?.notes?.trim())) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveTab('training');
+                    }}
+                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-semibold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer"
+                  >
+                    <Target className="w-3 h-3 text-amber-400" />
+                    <span>Plan Training</span>
+                  </button>
+                )}
               </div>
 
               <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs">

@@ -27,6 +27,8 @@ import {
   EarlyDeparture,
   UserSubscription,
   SuggestedSubsOptions,
+  TrainingSession,
+  TeamImprovementTrends,
 } from '../types';
 import { getFormationsForTeamSize, findFormation, DEFAULT_FORMATIONS } from '../utils/formations';
 import { DEMO_TEAMS, DEMO_PLAYERS, DEMO_FIXTURES, isDemoTeamId } from '../utils/demoData';
@@ -62,8 +64,8 @@ interface MatchdayContextType {
   isCoach: boolean;
   isViewer: boolean;
   refreshUserClaims: () => Promise<void>;
-  activeTab: 'lineup' | 'matrix' | 'squad' | 'fixtures' | 'stats' | 'teams' | 'dashboard';
-  setActiveTab: (tab: 'lineup' | 'matrix' | 'squad' | 'fixtures' | 'stats' | 'teams' | 'dashboard') => void;
+  activeTab: 'lineup' | 'matrix' | 'squad' | 'fixtures' | 'training' | 'stats' | 'teams' | 'dashboard';
+  setActiveTab: (tab: 'lineup' | 'matrix' | 'squad' | 'fixtures' | 'training' | 'stats' | 'teams' | 'dashboard') => void;
   setActivePeriod: (period: number) => void;
   setActiveTeamId: (id: string) => void;
   setActiveFixtureId: (id: string) => void;
@@ -103,6 +105,14 @@ interface MatchdayContextType {
   createSeason: (seasonName: string) => Promise<void>;
   // Post-Match & Subs
   savePostMatchRecording: (fixtureId: string, recording: PostMatchRecording) => Promise<void>;
+  // Training Sessions & Improvement Trends
+  trainingSessions: TrainingSession[];
+  improvementTrends: TeamImprovementTrends;
+  trainingLoading: boolean;
+  loadTrainingSessionsAndTrends: (lookback?: '1' | '3' | '5' | 'all') => Promise<void>;
+  createTrainingSession: (sessionData: Partial<TrainingSession>) => Promise<TrainingSession | null>;
+  updateTrainingSession: (id: string, sessionData: Partial<TrainingSession>) => Promise<TrainingSession | null>;
+  deleteTrainingSession: (id: string) => Promise<boolean>;
   updateFixtureScore: (
     fixtureId: string,
     scoreData: {
@@ -164,12 +174,13 @@ const getInitialUrlState = () => {
     const teamId = params.get('team') || '';
     const fixtureId = params.get('fixture') || '';
     const rawTab = params.get('tab');
-    const validTabs = ['lineup', 'matrix', 'squad', 'fixtures', 'stats', 'teams'];
+    const validTabs = ['lineup', 'matrix', 'squad', 'fixtures', 'training', 'stats', 'teams'];
     const tab = (rawTab && validTabs.includes(rawTab) ? rawTab : 'lineup') as
       | 'lineup'
       | 'matrix'
       | 'squad'
       | 'fixtures'
+      | 'training'
       | 'stats'
       | 'teams';
     return { teamId, fixtureId, tab };
@@ -198,6 +209,14 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [activeTeamId, setActiveTeamIdState] = useState<string>(() => getInitialUrlState().teamId);
   const [players, setPlayers] = useState<Player[]>([]);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
+  const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>([]);
+  const [improvementTrends, setImprovementTrends] = useState<TeamImprovementTrends>({
+    fixtureCount: 0,
+    focusAreas: [],
+    customFocusAreas: [],
+    matchReflections: [],
+  });
+  const [trainingLoading, setTrainingLoading] = useState<boolean>(false);
   const [activeFixtureId, setActiveFixtureIdState] = useState<string>(() => getInitialUrlState().fixtureId);
   const hasExplicitFixtureSelectionRef = useRef<boolean>(Boolean(getInitialUrlState().fixtureId));
   const setActiveFixtureId = useCallback((id: string) => {
@@ -274,6 +293,13 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!newTeamId) {
       setPlayers([]);
       setFixtures([]);
+      setTrainingSessions([]);
+      setImprovementTrends({
+        fixtureCount: 0,
+        focusAreas: [],
+        customFocusAreas: [],
+        matchReflections: [],
+      });
       setActiveFixtureIdState('');
       return;
     }
@@ -285,6 +311,12 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       setPlayers(demoP);
       setFixtures(demoF);
+      try {
+        const cachedT = localStorage.getItem(`subshuffle_cached_training_${newTeamId}`);
+        setTrainingSessions(cachedT ? JSON.parse(cachedT) : []);
+      } catch (_) {
+        setTrainingSessions([]);
+      }
       setActiveFixtureIdState(selectNearestActiveFixture(demoF)?.id || '');
     } else {
       try {
@@ -300,9 +332,12 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setFixtures([]);
           setActiveFixtureIdState('');
         }
+        const cachedT = localStorage.getItem(`subshuffle_cached_training_${newTeamId}`);
+        setTrainingSessions(cachedT ? JSON.parse(cachedT) : []);
       } catch (_) {
         setPlayers([]);
         setFixtures([]);
+        setTrainingSessions([]);
         setActiveFixtureIdState('');
       }
     }
@@ -310,20 +345,20 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Derive activeTab directly from TanStack Router URL pathname
   const activeTab = useMemo<
-    'lineup' | 'matrix' | 'squad' | 'fixtures' | 'stats' | 'teams' | 'dashboard'
+    'lineup' | 'matrix' | 'squad' | 'fixtures' | 'training' | 'stats' | 'teams' | 'dashboard'
   >(() => {
     const segment = location.pathname.replace(/^\//, '').split('/')[0] || '';
     if (segment === 'team-dashboard' || segment === 'dashboard') {
       return 'dashboard';
     }
-    if (['lineup', 'matrix', 'squad', 'fixtures', 'stats', 'teams'].includes(segment)) {
+    if (['lineup', 'matrix', 'squad', 'fixtures', 'training', 'stats', 'teams'].includes(segment)) {
       return segment as any;
     }
     return 'lineup';
   }, [location.pathname]);
 
   const setActiveTab = useCallback(
-    (tab: 'lineup' | 'matrix' | 'squad' | 'fixtures' | 'stats' | 'teams' | 'dashboard') => {
+    (tab: 'lineup' | 'matrix' | 'squad' | 'fixtures' | 'training' | 'stats' | 'teams' | 'dashboard') => {
       navigate({
         to: tab === 'dashboard' ? '/team-dashboard' : `/${tab}`,
         search: (prev: any) => prev,
@@ -1885,6 +1920,318 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const computeLocalTrends = useCallback(
+    (teamFixtures: Fixture[], sessions: TrainingSession[], lookback: '1' | '3' | '5' | 'all' = '5'): TeamImprovementTrends => {
+      const completed = [...teamFixtures]
+        .filter((f) => {
+          const rec = f.postMatchRecording;
+          const hasFocus =
+            Boolean(rec?.improvementFocusAreas?.length) ||
+            Boolean(rec?.customFocusAreas?.length) ||
+            Boolean(rec?.notes && rec.notes.trim().length > 0);
+          const isFinished = f.status === 'Completed' || f.status === 'Played' || Boolean(rec);
+          return isFinished && hasFocus;
+        })
+        .sort((a, b) => {
+          const cmp = String(b.date || '').localeCompare(String(a.date || ''));
+          if (cmp !== 0) return cmp;
+          return String(b.kickOffTime || '').localeCompare(String(a.kickOffTime || ''));
+        });
+
+      const limit = lookback === '1' ? 1 : lookback === '3' ? 3 : lookback === '5' ? 5 : completed.length;
+      const scoped = completed.slice(0, limit);
+      const lastFixtureId = scoped[0]?.id;
+
+      const areaMap = new Map<string, { count: number; inLastMatch: boolean; fixtureIds: string[] }>();
+      const customMap = new Map<string, { tag: string; count: number; inLastMatch: boolean }>();
+      const matchReflections: TeamImprovementTrends['matchReflections'] = [];
+
+      for (const f of scoped) {
+        const rec = f.postMatchRecording;
+        const focusIds = rec?.improvementFocusAreas || [];
+        const customTags = rec?.customFocusAreas || [];
+        const notes = rec?.notes?.trim() || undefined;
+        const isLast = f.id === lastFixtureId;
+
+        for (const id of focusIds) {
+          const existing = areaMap.get(id) || { count: 0, inLastMatch: false, fixtureIds: [] };
+          existing.count += 1;
+          if (isLast) existing.inLastMatch = true;
+          existing.fixtureIds.push(f.id);
+          areaMap.set(id, existing);
+        }
+        for (const tag of customTags) {
+          const key = tag.toLowerCase();
+          const existing = customMap.get(key) || { tag, count: 0, inLastMatch: false };
+          existing.count += 1;
+          if (isLast) existing.inLastMatch = true;
+          customMap.set(key, existing);
+        }
+
+        matchReflections.push({
+          fixtureId: f.id,
+          opponent: f.opponent,
+          date: f.date,
+          ...(notes ? { notes } : {}),
+          focusAreaIds: focusIds,
+          customFocusAreas: customTags,
+        });
+      }
+
+      const lastTrainedMap = new Map<string, string>();
+      for (const s of sessions) {
+        if (s.status !== 'Completed') continue;
+        const stamp = s.date || s.updatedAt;
+        if (!stamp) continue;
+        for (const id of s.focusAreaIds || []) {
+          const prev = lastTrainedMap.get(id);
+          if (!prev || stamp > prev) lastTrainedMap.set(id, stamp);
+        }
+      }
+
+      const focusAreas = Array.from(areaMap.entries())
+        .map(([focusAreaId, stats]) => ({
+          focusAreaId,
+          count: stats.count,
+          inLastMatch: stats.inLastMatch,
+          fixtureIds: stats.fixtureIds,
+          ...(lastTrainedMap.get(focusAreaId) ? { lastTrainedAt: lastTrainedMap.get(focusAreaId) } : {}),
+        }))
+        .sort((a, b) => b.count - a.count || (a.inLastMatch === b.inLastMatch ? 0 : a.inLastMatch ? -1 : 1));
+
+      const customFocusAreas = Array.from(customMap.values()).sort(
+        (a, b) => b.count - a.count || (a.inLastMatch === b.inLastMatch ? 0 : a.inLastMatch ? -1 : 1)
+      );
+
+      return {
+        fixtureCount: scoped.length,
+        focusAreas,
+        customFocusAreas,
+        matchReflections,
+      };
+    },
+    []
+  );
+
+  const loadTrainingSessionsAndTrends = useCallback(
+    async (lookback: '1' | '3' | '5' | 'all' = '5') => {
+      if (!activeTeamId) return;
+
+      try {
+        setTrainingLoading(true);
+        const headers = await getAuthHeaders();
+        const res = await fetch(
+          `/api/teams/${encodeURIComponent(activeTeamId)}/training-sessions?lookback=${encodeURIComponent(lookback)}`,
+          { headers }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const sessions: TrainingSession[] = Array.isArray(data.sessions) ? data.sessions : [];
+          setTrainingSessions(sessions);
+          if (data.trends) {
+            setImprovementTrends(data.trends);
+          } else {
+            setImprovementTrends(computeLocalTrends(fixtures, sessions, lookback));
+          }
+          try {
+            localStorage.setItem(`subshuffle_cached_training_${activeTeamId}`, JSON.stringify(sessions));
+          } catch (_) {}
+          return;
+        }
+      } catch (err) {
+        console.warn('Network error loading training sessions, falling back to local cache:', err);
+      } finally {
+        setTrainingLoading(false);
+      }
+
+      try {
+        const cachedT = localStorage.getItem(`subshuffle_cached_training_${activeTeamId}`);
+        const localSessions: TrainingSession[] = cachedT ? JSON.parse(cachedT) : [];
+        setTrainingSessions(localSessions);
+        setImprovementTrends(computeLocalTrends(fixtures, localSessions, lookback));
+      } catch (_) {
+        setImprovementTrends(computeLocalTrends(fixtures, [], lookback));
+      }
+    },
+    [activeTeamId, fixtures, getAuthHeaders, computeLocalTrends]
+  );
+
+  const createTrainingSession = useCallback(
+    async (sessionData: Partial<TrainingSession>): Promise<TrainingSession | null> => {
+      if (!activeTeamId) return null;
+      if (subscription && !isSubscriptionActive && !isDemoTeamId(activeTeamId)) {
+        setPaywallOpen(true);
+        return null;
+      }
+
+      const persistDemoSession = (): TrainingSession => {
+        const now = new Date().toISOString();
+        const created: TrainingSession = {
+          id: `demo-train-${Date.now()}`,
+          teamId: activeTeamId,
+          season: activeTeam?.settings?.currentSeason,
+          title: sessionData.title || 'Training Session',
+          date: sessionData.date,
+          durationMinutes: sessionData.durationMinutes || 60,
+          expectedPlayerCount: sessionData.expectedPlayerCount,
+          focusAreaIds: sessionData.focusAreaIds || [],
+          customFocusAreas: sessionData.customFocusAreas || [],
+          sourceFixtureIds: sessionData.sourceFixtureIds || [],
+          blocks: sessionData.blocks || [],
+          status: sessionData.status || 'Planned',
+          createdAt: now,
+          updatedAt: now,
+        };
+        setTrainingSessions((prev) => {
+          const next = [created, ...prev];
+          try {
+            localStorage.setItem(`subshuffle_cached_training_${activeTeamId}`, JSON.stringify(next));
+          } catch (_) {}
+          return next;
+        });
+        return created;
+      };
+
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/teams/${encodeURIComponent(activeTeamId)}/training-sessions`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(sessionData),
+        });
+        if (res.status === 402) {
+          setPaywallOpen(true);
+          return null;
+        }
+        if (isDemoTeamId(activeTeamId) && !currentUser && (res.status === 401 || res.status === 403 || res.status === 404)) {
+          return persistDemoSession();
+        }
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || 'Failed to save training session');
+        }
+        const created: TrainingSession = await res.json();
+        setTrainingSessions((prev) => {
+          const next = [created, ...prev];
+          try {
+            localStorage.setItem(`subshuffle_cached_training_${activeTeamId}`, JSON.stringify(next));
+          } catch (_) {}
+          return next;
+        });
+        return created;
+      } catch (err) {
+        if (isDemoTeamId(activeTeamId) && !currentUser) {
+          return persistDemoSession();
+        }
+        console.error('Failed to create training session:', err);
+        throw err;
+      }
+    },
+    [activeTeamId, activeTeam, currentUser, subscription, isSubscriptionActive, getAuthHeaders]
+  );
+
+  const updateTrainingSession = useCallback(
+    async (id: string, sessionData: Partial<TrainingSession>): Promise<TrainingSession | null> => {
+      if (!activeTeamId) return null;
+
+      const updateDemoSession = (): TrainingSession | null => {
+        let updatedItem: TrainingSession | null = null;
+        setTrainingSessions((prev) => {
+          const next = prev.map((s) => {
+            if (s.id !== id) return s;
+            updatedItem = { ...s, ...sessionData, updatedAt: new Date().toISOString() };
+            return updatedItem;
+          });
+          try {
+            localStorage.setItem(`subshuffle_cached_training_${activeTeamId}`, JSON.stringify(next));
+          } catch (_) {}
+          return next;
+        });
+        return updatedItem;
+      };
+
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/training-sessions/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify(sessionData),
+        });
+        if (res.status === 402) {
+          setPaywallOpen(true);
+          return null;
+        }
+        if (isDemoTeamId(activeTeamId) && !currentUser && (res.status === 401 || res.status === 403 || res.status === 404)) {
+          return updateDemoSession();
+        }
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || 'Failed to update training session');
+        }
+        const updated: TrainingSession = await res.json();
+        setTrainingSessions((prev) => {
+          const next = prev.map((s) => (s.id === id ? updated : s));
+          try {
+            localStorage.setItem(`subshuffle_cached_training_${activeTeamId}`, JSON.stringify(next));
+          } catch (_) {}
+          return next;
+        });
+        return updated;
+      } catch (err) {
+        if (isDemoTeamId(activeTeamId) && !currentUser) {
+          return updateDemoSession();
+        }
+        console.error('Failed to update training session:', err);
+        throw err;
+      }
+    },
+    [activeTeamId, currentUser, getAuthHeaders]
+  );
+
+  const deleteTrainingSession = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (!activeTeamId) return false;
+
+      const deleteDemoSession = (): boolean => {
+        setTrainingSessions((prev) => {
+          const next = prev.filter((s) => s.id !== id);
+          try {
+            localStorage.setItem(`subshuffle_cached_training_${activeTeamId}`, JSON.stringify(next));
+          } catch (_) {}
+          return next;
+        });
+        return true;
+      };
+
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/training-sessions/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers,
+        });
+        if (isDemoTeamId(activeTeamId) && !currentUser && (res.status === 401 || res.status === 403 || res.status === 404)) {
+          return deleteDemoSession();
+        }
+        if (!res.ok) return false;
+        setTrainingSessions((prev) => {
+          const next = prev.filter((s) => s.id !== id);
+          try {
+            localStorage.setItem(`subshuffle_cached_training_${activeTeamId}`, JSON.stringify(next));
+          } catch (_) {}
+          return next;
+        });
+        return true;
+      } catch (err) {
+        if (isDemoTeamId(activeTeamId) && !currentUser) {
+          return deleteDemoSession();
+        }
+        console.error('Failed to delete training session:', err);
+        return false;
+      }
+    },
+    [activeTeamId, currentUser, getAuthHeaders]
+  );
+
   const updateFixtureScore = async (
     fixtureId: string,
     scoreData: {
@@ -2646,6 +2993,13 @@ export const MatchdayProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateSettings,
         createSeason,
         savePostMatchRecording,
+        trainingSessions,
+        improvementTrends,
+        trainingLoading,
+        loadTrainingSessionsAndTrends,
+        createTrainingSession,
+        updateTrainingSession,
+        deleteTrainingSession,
         updateFixtureScore,
         updateLiveMatchState,
         executeLiveSubstitution,
