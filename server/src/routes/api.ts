@@ -21,6 +21,10 @@ import {
 import { calculateSeasonDashboardSummary } from '../services/dashboardService.js';
 import { getChangelogData } from '../services/changelogService.js';
 import { sanitizePostMatchRecording } from '../utils/matchFocusAreas.js';
+import {
+  sanitizeTrainingSessionPayload,
+  computeTeamImprovementTrends,
+} from '../utils/trainingSessions.js';
 import { getFormationsForTeamSize, DEFAULT_FORMATIONS } from '../db/formations.js';
 import { optionalAuth, requireAuth, isSuperAdminUser, AuthenticatedRequest } from '../middleware/auth.js';
 import { requireActiveSubscription } from '../middleware/requireActiveSubscription.js';
@@ -1786,5 +1790,111 @@ const handleAccountDeletion = async (req: AuthenticatedRequest, res: Response) =
 
 router.delete('/account/me', requireAuth, handleAccountDeletion);
 router.delete('/users/me', requireAuth, handleAccountDeletion);
+
+// ================= Training Session Designer Endpoints (Team-Scoped & Coach-Private) =================
+
+// GET /api/teams/:teamId/training-sessions?lookback=1|3|5|all
+router.get('/teams/:teamId/training-sessions', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!requireAuthInProduction(req, res)) return;
+    const teamId = req.params.teamId as string;
+    const authorizedTeam = await authorizeTeamAccess(req, res, teamId, {
+      errorMsg: 'Access denied: Cannot view training sessions for this team',
+    });
+    if (!authorizedTeam) return;
+
+    const rawLookback = String(req.query.lookback || '5').toLowerCase();
+    let lookback: number | 'all' = 5;
+    if (rawLookback === 'all') {
+      lookback = 'all';
+    } else {
+      const parsed = parseInt(rawLookback, 10);
+      if (!isNaN(parsed) && parsed >= 1) {
+        lookback = Math.min(50, parsed);
+      }
+    }
+
+    const [sessions, fixtures] = await Promise.all([
+      storage.getTrainingSessions(teamId),
+      storage.getFixtures(teamId),
+    ]);
+    const trends = computeTeamImprovementTrends(fixtures, sessions, lookback);
+
+    res.json({ sessions, trends });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to load training sessions', details: err.message });
+  }
+});
+
+// POST /api/teams/:teamId/training-sessions
+router.post('/teams/:teamId/training-sessions', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!requireAuthInProduction(req, res)) return;
+    const teamId = req.params.teamId as string;
+    const authorizedTeam = await authorizeTeamAccess(req, res, teamId, {
+      errorMsg: 'Access denied: Cannot create training sessions for this team',
+    });
+    if (!authorizedTeam) return;
+
+    const result = sanitizeTrainingSessionPayload(req.body, teamId);
+    if (!result.valid) {
+      return res.status(400).json({ error: result.error });
+    }
+
+    const saved = await storage.saveTrainingSession(result.session);
+    res.status(201).json(saved);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to create training session', details: err.message });
+  }
+});
+
+// PUT /api/training-sessions/:id
+router.put('/training-sessions/:id', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!requireAuthInProduction(req, res)) return;
+    const id = req.params.id as string;
+    const existing = await storage.getTrainingSessionById(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Training session not found' });
+    }
+
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot modify this training session',
+    });
+    if (!authorizedTeam) return;
+
+    const result = sanitizeTrainingSessionPayload(req.body, existing.teamId, existing);
+    if (!result.valid) {
+      return res.status(400).json({ error: result.error });
+    }
+
+    const saved = await storage.saveTrainingSession(result.session);
+    res.json(saved);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to update training session', details: err.message });
+  }
+});
+
+// DELETE /api/training-sessions/:id
+router.delete('/training-sessions/:id', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!requireAuthInProduction(req, res)) return;
+    const id = req.params.id as string;
+    const existing = await storage.getTrainingSessionById(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Training session not found' });
+    }
+
+    const authorizedTeam = await authorizeTeamAccess(req, res, existing.teamId, {
+      errorMsg: 'Access denied: Cannot delete this training session',
+    });
+    if (!authorizedTeam) return;
+
+    await storage.deleteTrainingSession(id);
+    res.json({ message: 'Training session deleted successfully', id });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to delete training session', details: err.message });
+  }
+});
 
 export default router;

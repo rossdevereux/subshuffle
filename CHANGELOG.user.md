@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **Training Session Designer & England Football Learning Links** ([#53](https://github.com/rossdevereux/subshuffle/issues/53)):
+  - Turn your post-match **Areas of Improvement** and private **Coach Match Thoughts** from the last match — or across the last 3, last 5, or full season of fixtures — directly into a structured FA 4-part training plan in the new **Training** tab.
+  - Spot recurring match priorities (such as *Throw-ins / Kick-ins* or *Defending Corners*), see when each topic was **Last trained**, generate an age-appropriate starter session with one click, print or copy a coach-only training sheet, and jump straight to **England Football Learning** (`learn.englandfootball.com/sessions`) or attach official `https://` drill videos to any block.
+  - Pull up your saved training plan pitchside on mobile via the **Pitchside Training Plan** checklist button on the Live Match screen.
+
 ## [1.14.0] - 2026-12-17
 
 ### Added

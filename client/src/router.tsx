@@ -19,6 +19,7 @@ const LazyLineupPage = React.lazy(() => import('./pages/LineupPage').then((m) =>
 const LazyMatrixPage = React.lazy(() => import('./pages/MatrixPage').then((m) => ({ default: m.MatrixPage })));
 const LazySquadPage = React.lazy(() => import('./pages/SquadPage').then((m) => ({ default: m.SquadPage })));
 const LazyFixturesPage = React.lazy(() => import('./pages/FixturesPage').then((m) => ({ default: m.FixturesPage })));
+const LazyTrainingPage = React.lazy(() => import('./pages/TrainingPage').then((m) => ({ default: m.TrainingPage })));
 const LazyStatsPage = React.lazy(() => import('./pages/StatsPage').then((m) => ({ default: m.StatsPage })));
 const LazyTeamDashboardPage = React.lazy(() => import('./pages/TeamDashboardPage').then((m) => ({ default: m.TeamDashboardPage })));
 const LazyTeamsPage = React.lazy(() => import('./pages/TeamsPage').then((m) => ({ default: m.TeamsPage })));
@@ -94,6 +95,12 @@ const fixturesRoute = createRoute({
   component: withSuspense(LazyFixturesPage),
 });
 
+const trainingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/training',
+  component: withSuspense(LazyTrainingPage),
+});
+
 const statsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/stats',
@@ -146,6 +153,7 @@ const routeTree = rootRoute.addChildren([
   matrixRoute,
   squadRoute,
   fixturesRoute,
+  trainingRoute,
   statsRoute,
   teamDashboardRoute,
   dashboardAliasRoute,

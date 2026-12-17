@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Training Session Designer & Multi-Match Improvement Trends** ([#53](https://github.com/rossdevereux/subshuffle/issues/53)):
+  - Added [`TrainingSession`](packages/shared/src/types.ts), [`TrainingSessionBlock`](client/src/types.ts), and [`TeamImprovementTrends`](server/src/types.ts) models plus offline FA 4-part practice templates and England Football Learning helpers in [`packages/shared/src/trainingResources.ts`](packages/shared/src/trainingResources.ts) and [`client/src/utils/trainingResources.ts`](client/src/utils/trainingResources.ts).
+  - Added backend trend aggregation (`computeTeamImprovementTrends`), `https://`-only `resourceUrl` sanitization (`validateSafeResourceUrl`), team-scoped CRUD endpoints (`GET/POST /api/teams/:teamId/training-sessions`, `PUT/DELETE /api/training-sessions/:id`) in [`api.ts`](server/src/routes/api.ts), storage & cascade deletion in [`storage.ts`](server/src/db/storage.ts), and Firestore rules in [`firestore.rules`](firestore.rules).
+  - Added the `/training` **Training** workspace (`TrainingSessionPlanner.tsx` & `TrainingPage.tsx`), multi-match lookback trend cards (`Last Match`, `Last 3`, `Last 5`, `Full Season`), collapsible private coach reflections, England Football Learning Library integration (`https://learn.englandfootball.com/sessions`), editable FA 4-part session blocks, coach sheet copy/print, and saved-session controls (`MatchdayContext.tsx`, `Navbar.tsx`, `FixtureManager.tsx`, and `locales/*.ts`).
+  - Added mobile pitchside **Training Plan** checklist modal (`mobile/app/training.tsx`, `MobileMatchdayContext.tsx`, `mobile/app/_layout.tsx`, and `mobile/app/(tabs)/index.tsx`) plus unit/IDOR tests in [`trainingSessions.test.ts`](server/src/tests/trainingSessions.test.ts) and Playwright E2E coverage in [`training-session-planner.spec.ts`](e2e/training-session-planner.spec.ts).
+
 ## [1.14.0] - 2026-12-17
 
 ### Added

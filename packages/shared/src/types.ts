@@ -317,3 +317,67 @@ export function getFixturePotmIds(fixture?: Partial<Fixture> | null): string[] {
   }
   return [];
 }
+
+// ================= Training Session Designer Models =================
+
+export type TrainingBlockPhase =
+  | 'warmup'
+  | 'technical'
+  | 'conditioned_game'
+  | 'free_play'
+  | 'custom';
+
+export type TrainingSessionStatus = 'Draft' | 'Planned' | 'Completed';
+
+export interface TrainingSessionBlock {
+  id: string;
+  phase: TrainingBlockPhase;
+  title: string;
+  durationMinutes: number;
+  focusAreaId?: string;
+  coachingPoints?: string[];
+  equipment?: string[];
+  resourceUrl?: string;
+  notes?: string;
+}
+
+export interface TrainingSession {
+  id: string;
+  teamId: string;
+  season?: string;
+  title: string;
+  date?: string;
+  durationMinutes: number;
+  expectedPlayerCount?: number;
+  focusAreaIds: string[];
+  customFocusAreas?: string[];
+  sourceFixtureIds?: string[];
+  blocks: TrainingSessionBlock[];
+  status: TrainingSessionStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ImprovementTrendItem {
+  focusAreaId: string;
+  count: number;
+  inLastMatch: boolean;
+  fixtureIds: string[];
+  lastTrainedAt?: string;
+}
+
+export interface MatchReflectionEntry {
+  fixtureId: string;
+  opponent: string;
+  date: string;
+  notes?: string;
+  focusAreaIds: string[];
+  customFocusAreas: string[];
+}
+
+export interface TeamImprovementTrends {
+  fixtureCount: number;
+  focusAreas: ImprovementTrendItem[];
+  customFocusAreas: { tag: string; count: number; inLastMatch: boolean }[];
+  matchReflections: MatchReflectionEntry[];
+}

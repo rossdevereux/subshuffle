@@ -77,6 +77,17 @@ service cloud.firestore {
       allow delete: if canAccessTeam(resource.data.teamId);
     }
 
+    // Training Sessions collection: strictly coach-private & restricted to authorized teamId
+    match /trainingSessions/{sessionId} {
+      allow read: if canAccessTeam(resource.data.teamId);
+      allow create: if isAuthenticated() &&
+                    request.resource.data.teamId != null &&
+                    canAccessTeam(request.resource.data.teamId);
+      allow update: if canAccessTeam(resource.data.teamId) &&
+                    request.resource.data.teamId == resource.data.teamId;
+      allow delete: if canAccessTeam(resource.data.teamId);
+    }
+
     // Settings (e.g. settings/club) - server-managed only
     match /settings/{settingId} {
       allow read: if true;

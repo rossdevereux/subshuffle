@@ -26,7 +26,7 @@ const MAX_CUSTOM_FOCUS_AREAS = 10;
 const MAX_CUSTOM_FOCUS_AREA_LENGTH = 60;
 const MAX_POST_MATCH_NOTES_LENGTH = 2000;
 
-function stripControlChars(value: string, preserveNewlines: boolean = false): string {
+export function stripControlChars(value: string, preserveNewlines: boolean = false): string {
   if (preserveNewlines) {
     return value.replace(/[\x00-\x09\x0B\x0C\x0E-\x1F\x7F]/g, '');
   }
