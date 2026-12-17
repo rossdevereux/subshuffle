@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-17
+
 ### Added
 - **Restart Rotation Buzzer & Reconfigure Sub Schedule Inside Live Match** ([#50](https://github.com/rossdevereux/subshuffle/issues/50)):
   - Made a substitution slightly early or late on the touchline? Tap **Restart Buzzer** directly on the **Next Rotation Buzzer** card inside **Live Match** (on web or mobile) to restart your rotation countdown from the current match clock without stopping or resetting the main stopwatch.

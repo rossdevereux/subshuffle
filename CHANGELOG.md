@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-17
+
 ### Added
 - **Live Match Buzzer Restart & Inline Sub Schedule Reconfiguration** ([#50](https://github.com/rossdevereux/subshuffle/issues/50)):
   - Added `buzzerAnchorSeconds` on `LiveMatchPeriodTimer` and `subIntervalMinutes` persistence on `LiveMatchState` across [`packages/shared/src/types.ts`](packages/shared/src/types.ts), [`client/src/types.ts`](client/src/types.ts), [`server/src/types.ts`](server/src/types.ts), and [`clampLiveMatchStateTimers`](server/src/services/rotationService.ts) so coaches can restart the **Next Rotation Buzzer** from the current match clock without pausing or resetting the main Match Stopwatch.
