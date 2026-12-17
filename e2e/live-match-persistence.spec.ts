@@ -251,4 +251,54 @@ test.describe('Live Match Persistence & Synchronization Suite (Issue #14)', () =
     await modal.getByRole('button', { name: /Pause Timer/i }).click();
     await modal.locator('button[title*="Reset Match Stopwatch"]').click();
   });
+
+  test('displays full OFF and ON player names on separate lines without truncation on mobile (Issue #52)', async ({ page }) => {
+    const liveBtn = page.locator('header button[title*="Pitchside stopwatch"]').first();
+    await expect(liveBtn).toBeVisible({ timeout: 10000 });
+    await liveBtn.click();
+
+    const modal = page.locator('div.fixed.inset-0:has-text("Sideline Live Match")');
+    await expect(modal).toBeVisible();
+
+    await modal.getByRole('button', { name: /^Half 1$/i }).click();
+
+    // Ensure scheduled subs exist (apply 5m schedule inline if none are currently queued)
+    const scheduledPlayersBlock = modal.getByTestId('scheduled-sub-players').first();
+    if ((await modal.getByTestId('scheduled-sub-players').count()) === 0) {
+      await modal.getByRole('button', { name: /Configure Schedule/i }).click();
+      const configPanel = modal.getByTestId('live-schedule-config-panel');
+      await configPanel.getByRole('button', { name: /^5m$/ }).click();
+      await configPanel.getByRole('button', { name: /Apply New Schedule/i }).click();
+    }
+
+    await expect(scheduledPlayersBlock).toBeVisible({ timeout: 5000 });
+    const offLine = scheduledPlayersBlock.locator('> div').nth(0);
+    const onLine = scheduledPlayersBlock.locator('> div').nth(1);
+
+    await expect(offLine).toContainText(/OFF:/);
+    await expect(onLine).toContainText(/ON:/);
+
+    // Verify neither line uses CSS ellipsis/nowrap truncation or horizontal clipping
+    for (const line of [offLine, onLine]) {
+      const metrics = await line.evaluate((el) => {
+        const style = window.getComputedStyle(el);
+        return {
+          textOverflow: style.textOverflow,
+          whiteSpace: style.whiteSpace,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        };
+      });
+      expect(metrics.textOverflow).not.toBe('ellipsis');
+      expect(metrics.whiteSpace).not.toBe('nowrap');
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    }
+
+    // Verify ON line is stacked below OFF line (separate lines)
+    const offBox = await offLine.boundingBox();
+    const onBox = await onLine.boundingBox();
+    expect(offBox).not.toBeNull();
+    expect(onBox).not.toBeNull();
+    expect(onBox!.y).toBeGreaterThanOrEqual(offBox!.y + offBox!.height - 1);
+  });
 });

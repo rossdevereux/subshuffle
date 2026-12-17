@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added **Restart Buzzer** and an inline **Configure Schedule** panel directly inside [`LiveMatchModal.tsx`](client/src/components/LiveMatchModal.tsx) (supporting interval presets, subs-per-window, `Ensure everyone is a sub at least once`, interval-only mode, clearing future scheduled subs, and `Escape` scoping) while preserving `subIntervalMinutes` across live actions in [`MatchdayContext.tsx`](client/src/context/MatchdayContext.tsx).
   - Added mobile parity in [`live-match.tsx`](mobile/app/live-match.tsx), [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx), and [`matchNotificationService.ts`](mobile/src/services/matchNotificationService.ts) with automatic OS background alarm rescheduling, plus unit and Playwright E2E coverage in [`liveMatchState.test.ts`](server/src/tests/liveMatchState.test.ts) and [`live-match-persistence.spec.ts`](e2e/live-match-persistence.spec.ts).
 
+### Fixed
+- **Live Match Scheduled Substitution Player Name Truncation on Mobile** ([#52](https://github.com/rossdevereux/subshuffle/issues/52)):
+  - Removed single-line `truncate` on **Scheduled Mid-Game Rolling Substitutions** cards in [`LiveMatchModal.tsx`](client/src/components/LiveMatchModal.tsx) and stacked `OFF:` and `ON:` player names onto separate `break-words` lines across scheduled substitutions, **Upcoming Scheduled Rotation**, and **Upcoming Suggested Rotation** so both player names remain completely readable on narrow mobile screens.
+  - Added flex wrapping safeguards (`flex: 1`) on `subInfo` rows in [`live-match.tsx`](mobile/app/live-match.tsx) and mobile Playwright E2E regression coverage in [`live-match-persistence.spec.ts`](e2e/live-match-persistence.spec.ts).
+
 ## [1.13.4] - 2026-11-29
 
 ### Security

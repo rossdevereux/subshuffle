@@ -1594,7 +1594,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                 <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block">
                   Upcoming Scheduled Rotation (~Min {Math.round(nextScheduledTargetMinute || 0)}'):
                 </span>
-                <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
                   {nextScheduledWindowSubs.map((ps, idx) => {
                     const outName =
                       ps.playerOutName || playerMap.get(ps.playerOutId)?.name || 'Player';
@@ -1606,11 +1606,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                         className="flex items-center justify-between gap-2 text-xs"
                       >
                         <div
-                          className="font-semibold text-slate-200 break-words leading-tight"
+                          className="min-w-0 flex-1 space-y-0.5 font-semibold text-slate-200 leading-snug"
                           title={`OFF: ${outName} ➡️ ON: ${inName}`}
                         >
-                          <span className="text-rose-400">OFF:</span> {outName} ➡️{' '}
-                          <span className="text-emerald-400">ON:</span> {inName}
+                          <div className="break-words">
+                            <span className="text-rose-400">OFF:</span> {outName}
+                          </div>
+                          <div className="break-words">
+                            <span className="text-emerald-400">ON:</span> {inName}
+                          </div>
                         </div>
                         {ps.canExecuteNow && (
                           <button
@@ -1635,13 +1639,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                     Upcoming Suggested Rotation:
                   </span>
                   {validSuggestedChanges.slice(0, 1).map((sc, idx) => (
-                    <div key={idx} className="flex items-center justify-between text-xs">
+                    <div key={idx} className="flex items-center justify-between gap-2 text-xs">
                       <div
-                        className="font-semibold text-slate-200 break-words leading-tight"
+                        className="min-w-0 flex-1 space-y-0.5 font-semibold text-slate-200 leading-snug"
                         title={`OFF: ${sc.offPlayerName} ➡️ ON: ${sc.onPlayerName}`}
                       >
-                        <span className="text-rose-400">OFF:</span> {sc.offPlayerName} ➡️{' '}
-                        <span className="text-emerald-400">ON:</span> {sc.onPlayerName}
+                        <div className="break-words">
+                          <span className="text-rose-400">OFF:</span> {sc.offPlayerName}
+                        </div>
+                        <div className="break-words">
+                          <span className="text-emerald-400">ON:</span> {sc.onPlayerName}
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -1989,11 +1997,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ isOpen, onClose 
                         </span>
                         <span>{ps.position}</span>
                       </div>
-                      <div className="text-[11px] text-slate-300 mt-1 truncate">
-                        <span className="text-rose-400 font-semibold">OFF:</span>{' '}
-                        {ps.playerOutName || playerMap.get(ps.playerOutId)?.name || 'Player'} ➔{' '}
-                        <span className="text-emerald-400 font-semibold">ON:</span>{' '}
-                        {ps.playerInName || playerMap.get(ps.playerInId)?.name || 'Player'}
+                      <div
+                        data-testid="scheduled-sub-players"
+                        className="mt-1.5 space-y-0.5 text-xs leading-snug"
+                      >
+                        <div className="text-slate-200 break-words">
+                          <span className="text-rose-400 font-semibold">OFF:</span>{' '}
+                          {ps.playerOutName || playerMap.get(ps.playerOutId)?.name || 'Player'}
+                        </div>
+                        <div className="text-slate-200 break-words">
+                          <span className="text-emerald-400 font-semibold">ON:</span>{' '}
+                          {ps.playerInName || playerMap.get(ps.playerInId)?.name || 'Player'}
+                        </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">

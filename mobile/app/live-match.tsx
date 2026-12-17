@@ -373,7 +373,7 @@ export default function LiveMatchScreen() {
             >
               <View style={styles.subInfo}>
                 <Text style={styles.subMinuteBadge}>{displayMinute}&apos;</Text>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={styles.subOnText}>🟢 ON: {onPlayer?.name || sub.onPlayerId}</Text>
                   <Text style={styles.subOffText}>
                     🔴 OFF: {offPlayer?.name || sub.offPlayerId} ({sub.position})
@@ -1084,9 +1084,11 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   subInfo: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    marginRight: 8,
   },
   subMinuteBadge: {
     color: '#38bdf8',
