@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Live Match Buzzer Restart & Inline Sub Schedule Reconfiguration** ([#50](https://github.com/rossdevereux/subshuffle/issues/50)):
+  - Added `buzzerAnchorSeconds` on `LiveMatchPeriodTimer` and `subIntervalMinutes` persistence on `LiveMatchState` across [`packages/shared/src/types.ts`](packages/shared/src/types.ts), [`client/src/types.ts`](client/src/types.ts), [`server/src/types.ts`](server/src/types.ts), and [`clampLiveMatchStateTimers`](server/src/services/rotationService.ts) so coaches can restart the **Next Rotation Buzzer** from the current match clock without pausing or resetting the main Match Stopwatch.
+  - Added `fromPeriod` and `fromMinute` mid-game support to [`generateSuggestedSubstitutions`](server/src/services/rotationService.ts) and `GET /api/fixtures/:id/suggested-subs` in [`api.ts`](server/src/routes/api.ts) to regenerate remaining substitution windows from the live on-pitch/bench lineup.
+  - Added **Restart Buzzer** and an inline **Configure Schedule** panel directly inside [`LiveMatchModal.tsx`](client/src/components/LiveMatchModal.tsx) (supporting interval presets, subs-per-window, `Ensure everyone is a sub at least once`, interval-only mode, clearing future scheduled subs, and `Escape` scoping) while preserving `subIntervalMinutes` across live actions in [`MatchdayContext.tsx`](client/src/context/MatchdayContext.tsx).
+  - Added mobile parity in [`live-match.tsx`](mobile/app/live-match.tsx), [`MobileMatchdayContext.tsx`](mobile/src/context/MobileMatchdayContext.tsx), and [`matchNotificationService.ts`](mobile/src/services/matchNotificationService.ts) with automatic OS background alarm rescheduling, plus unit and Playwright E2E coverage in [`liveMatchState.test.ts`](server/src/tests/liveMatchState.test.ts) and [`live-match-persistence.spec.ts`](e2e/live-match-persistence.spec.ts).
+
 ## [1.13.4] - 2026-11-29
 
 ### Security

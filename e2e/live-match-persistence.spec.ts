@@ -2,6 +2,16 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Live Match Persistence & Synchronization Suite (Issue #14)', () => {
   test.beforeEach(async ({ page }) => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    await page.request.put('/api/fixtures/fix-3', {
+      data: { date: todayStr, status: 'Upcoming' },
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'subshuffle_onboarding_state',
+        JSON.stringify({ hasCompletedWizard: true, hasSeenTour: true, completedSteps: [] })
+      );
+    });
     // Navigate directly to lineup view in app
     await page.goto('/?tab=lineup');
     await expect(page.locator('header')).toBeVisible({ timeout: 10000 });
@@ -35,8 +45,10 @@ test.describe('Live Match Persistence & Synchronization Suite (Issue #14)', () =
     await page.waitForTimeout(2200);
 
     // 4. Hard reload page to simulate browser refresh, dead battery, or phone app switch
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/fixtures?teamId=') && r.ok()),
+      page.reload(),
+    ]);
 
     // Re-open Live Match modal
     const liveBtnAfterReload = page.locator('header button[title*="Pitchside stopwatch"]').first();
@@ -54,8 +66,10 @@ test.describe('Live Match Persistence & Synchronization Suite (Issue #14)', () =
     await expect(modalReload.getByRole('button', { name: /Start Timer/i })).toBeVisible();
 
     // 7. Verify paused state survives page reload
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/fixtures?teamId=') && r.ok()),
+      page.reload(),
+    ]);
 
     const liveBtnAfterPause = page.locator('header button[title*="Pitchside stopwatch"]').first();
     await expect(liveBtnAfterPause).toBeVisible({ timeout: 10000 });
@@ -95,8 +109,10 @@ test.describe('Live Match Persistence & Synchronization Suite (Issue #14)', () =
     await expect(modal.locator('text=OFF:').first()).toBeVisible();
 
     // 4. Hard reload page to verify persistence
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/fixtures?teamId=') && r.ok()),
+      page.reload(),
+    ]);
 
     // Re-open modal
     const liveBtnReload = page.locator('header button[title*="Pitchside stopwatch"]').first();
@@ -127,8 +143,10 @@ test.describe('Live Match Persistence & Synchronization Suite (Issue #14)', () =
     await expect(half2Btn).toHaveClass(/bg-sky-600/);
 
     // 3. Reload page
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/fixtures?teamId=') && r.ok()),
+      page.reload(),
+    ]);
 
     // 4. Re-open Live Match modal
     const liveBtnReload = page.locator('header button[title*="Pitchside stopwatch"]').first();
@@ -139,5 +157,98 @@ test.describe('Live Match Persistence & Synchronization Suite (Issue #14)', () =
     // Half 2 should still be the active period
     const half2BtnAfter = modalAfter.getByRole('button', { name: /^Half 2$/i });
     await expect(half2BtnAfter).toHaveClass(/bg-sky-600/);
+  });
+
+  test('restarts next rotation buzzer without stopping match clock and persists anchor across reload (Issue #50)', async ({ page }) => {
+    const liveBtn = page.locator('header button[title*="Pitchside stopwatch"]').first();
+    await expect(liveBtn).toBeVisible({ timeout: 10000 });
+    await liveBtn.click();
+
+    const modal = page.locator('div.fixed.inset-0:has-text("Sideline Live Match")');
+    await expect(modal).toBeVisible();
+
+    // Ensure clean Half 1 stopped state
+    await modal.getByRole('button', { name: /^Half 1$/i }).click();
+    await modal.locator('button[title*="Reset Match Stopwatch"]').click();
+
+    // Start stopwatch and wait past 00:01
+    await modal.getByRole('button', { name: /Start Timer/i }).click();
+    await expect(modal.getByRole('button', { name: /Pause Timer/i })).toBeVisible();
+    await page.waitForTimeout(2200);
+
+    // Click Restart Buzzer and wait for live-state persistence
+    const restartBtn = modal.getByRole('button', { name: /Restart Next Rotation Buzzer/i });
+    await expect(restartBtn).toBeVisible();
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/live-state') && r.request().method() === 'PUT'),
+      restartBtn.click(),
+    ]);
+
+    // Main stopwatch must STILL be running (Pause Timer visible) and anchor feedback recorded
+    await expect(modal.getByRole('button', { name: /Pause Timer/i })).toBeVisible();
+    await expect(modal.getByText(/Reset at 00:\d{2}/)).toBeVisible({ timeout: 5000 });
+
+    // Reload and verify anchor & running state persisted
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/fixtures?teamId=') && r.ok()),
+      page.reload(),
+    ]);
+    const liveBtnAfterReload = page.locator('header button[title*="Pitchside stopwatch"]').first();
+    await expect(liveBtnAfterReload).toBeVisible({ timeout: 10000 });
+    await liveBtnAfterReload.click();
+
+    const modalReload = page.locator('div.fixed.inset-0:has-text("Sideline Live Match")');
+    await expect(modalReload).toBeVisible();
+    await expect(modalReload.getByRole('button', { name: /Pause Timer/i })).toBeVisible({ timeout: 5000 });
+    await expect(modalReload.getByText(/Reset at 00:\d{2}/)).toBeVisible({ timeout: 5000 });
+
+    // Clean up: pause & reset timer
+    await modalReload.getByRole('button', { name: /Pause Timer/i }).click();
+    await modalReload.locator('button[title*="Reset Match Stopwatch"]').click();
+  });
+
+  test('reconfigures sub schedule inline without leaving Live Match and handles Escape (Issue #50)', async ({ page }) => {
+    const liveBtn = page.locator('header button[title*="Pitchside stopwatch"]').first();
+    await expect(liveBtn).toBeVisible({ timeout: 10000 });
+    await liveBtn.click();
+
+    const modal = page.locator('div.fixed.inset-0:has-text("Sideline Live Match")');
+    await expect(modal).toBeVisible();
+
+    await modal.getByRole('button', { name: /^Half 1$/i }).click();
+    await modal.locator('button[title*="Reset Match Stopwatch"]').click();
+
+    // Start stopwatch so we verify reconfiguring does not stop the clock
+    await modal.getByRole('button', { name: /Start Timer/i }).click();
+    await expect(modal.getByRole('button', { name: /Pause Timer/i })).toBeVisible();
+
+    // Open inline schedule configurator
+    await modal.getByRole('button', { name: /Configure Schedule/i }).click();
+    const configPanel = modal.getByTestId('live-schedule-config-panel');
+    await expect(configPanel).toBeVisible();
+
+    // Pressing Escape should close ONLY the configurator, keeping LiveMatchModal open
+    await page.keyboard.press('Escape');
+    await expect(configPanel).toBeHidden();
+    await expect(modal).toBeVisible();
+
+    // Re-open configurator, select 5m interval, and apply new schedule
+    await modal.getByRole('button', { name: /Configure Schedule/i }).click();
+    await expect(configPanel).toBeVisible();
+
+    await configPanel.getByRole('button', { name: /^5m$/ }).click();
+    const applyBtn = configPanel.getByRole('button', { name: /Apply New Schedule/i });
+    await expect(applyBtn).toBeEnabled({ timeout: 5000 });
+    await applyBtn.click();
+
+    await expect(configPanel).toBeHidden();
+    await expect(modal).toBeVisible();
+    // Clock is still running and Next Window Min 5' is active
+    await expect(modal.getByRole('button', { name: /Pause Timer/i })).toBeVisible();
+    await expect(modal.getByText(/Next Window: Min 5'/)).toBeVisible({ timeout: 5000 });
+
+    // Clean up: pause & reset timer
+    await modal.getByRole('button', { name: /Pause Timer/i }).click();
+    await modal.locator('button[title*="Reset Match Stopwatch"]').click();
   });
 });

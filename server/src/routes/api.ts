@@ -1594,6 +1594,10 @@ router.get('/fixtures/:id/suggested-subs', async (req: AuthenticatedRequest, res
       }
     }
     const ensureEveryoneSubbedOnce = req.query.ensureEveryoneSubbedOnce === 'true';
+    const rawFromPeriod = req.query.fromPeriod ? parseInt(req.query.fromPeriod as string, 10) : NaN;
+    const rawFromMinute = req.query.fromMinute ? parseInt(req.query.fromMinute as string, 10) : NaN;
+    const fromPeriod = !isNaN(rawFromPeriod) && rawFromPeriod >= 1 ? rawFromPeriod : undefined;
+    const fromMinute = !isNaN(rawFromMinute) && rawFromMinute >= 0 ? rawFromMinute : undefined;
 
     const fixture = await storage.getFixtureById(id);
     if (!fixture) {
@@ -1609,6 +1613,8 @@ router.get('/fixtures/:id/suggested-subs', async (req: AuthenticatedRequest, res
     const plans = generateSuggestedSubstitutions(fixture, players, settings, interval, {
       subsPerWindow,
       ensureEveryoneSubbedOnce,
+      ...(fromPeriod !== undefined ? { fromPeriod } : {}),
+      ...(fromMinute !== undefined ? { fromMinute } : {}),
     });
 
     res.json({

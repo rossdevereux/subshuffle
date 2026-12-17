@@ -69,6 +69,8 @@ export async function scheduleLiveMatchAlarms(params: {
   periodDurationSeconds: number;
   plannedSubs: PlannedInGameSub[];
   playerMap: Map<string, Player>;
+  subIntervalMinutes?: number;
+  buzzerAnchorSeconds?: number;
 }): Promise<number> {
   const {
     fixture,
@@ -77,6 +79,8 @@ export async function scheduleLiveMatchAlarms(params: {
     periodDurationSeconds,
     plannedSubs,
     playerMap,
+    subIntervalMinutes,
+    buzzerAnchorSeconds = 0,
   } = params;
 
   try {
@@ -121,6 +125,33 @@ export async function scheduleLiveMatchAlarms(params: {
           },
         });
         scheduledCount++;
+      }
+    }
+
+    // If no unexecuted planned subs exist for this period, schedule periodic interval buzzer alarms
+    if (windowMap.size === 0 && subIntervalMinutes && subIntervalMinutes >= 3) {
+      const intervalSec = Math.round(subIntervalMinutes * 60);
+      const safeAnchor = Math.max(0, Math.min(currentElapsedSeconds, Math.floor(buzzerAnchorSeconds)));
+      for (
+        let targetSec = safeAnchor + intervalSec;
+        targetSec < periodDurationSeconds - 5;
+        targetSec += intervalSec
+      ) {
+        const secondsUntilBuzzer = targetSec - currentElapsedSeconds;
+        if (secondsUntilBuzzer > 1) {
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: `⏱️ Rotation Buzzer (${subIntervalMinutes}m interval) — vs ${fixture.opponent}`,
+              body: `Period ${activePeriod} rotation mark reached (${Math.round(targetSec / 60)}').`,
+              sound: true,
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+              seconds: secondsUntilBuzzer,
+            },
+          });
+          scheduledCount++;
+        }
       }
     }
 

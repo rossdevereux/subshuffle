@@ -8,7 +8,7 @@ import {
   Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { GoalScorer, getFixturePotmIds } from '@subshuffle/shared';
+import { GoalScorer, SuggestedSubPlan, SubsPerWindowOption, getFixturePotmIds } from '@subshuffle/shared';
 import { useMobileMatchday } from '../src/context/MobileMatchdayContext';
 
 function formatStopwatch(seconds: number): string {
@@ -30,8 +30,13 @@ export default function LiveMatchScreen() {
     elapsedSeconds,
     periodDurationSeconds,
     scheduledAlarmsCount,
+    subIntervalMinutes,
+    buzzerAnchorSeconds,
     togglePeriodTimer,
     resetPeriodTimer,
+    restartRotationBuzzer,
+    reconfigureLiveSubSchedule,
+    fetchSuggestedSubs,
     executePlannedSub,
     executeImmediateCustomSub,
     updateFixtureScore,
@@ -48,6 +53,11 @@ export default function LiveMatchScreen() {
     getFixturePotmIds(activeFixture)
   );
   const [showWholeMatchSubList, setShowWholeMatchSubList] = useState<boolean>(false);
+  const [scheduleConfigModalOpen, setScheduleConfigModalOpen] = useState<boolean>(false);
+  const [configInterval, setConfigInterval] = useState<number>(subIntervalMinutes);
+  const [configSubsPerWindow, setConfigSubsPerWindow] = useState<SubsPerWindowOption>('auto');
+  const [configEnsureEveryone, setConfigEnsureEveryone] = useState<boolean>(false);
+  const [configApplying, setConfigApplying] = useState<boolean>(false);
 
   const playerMap = new Map(players.map((p) => [p.id, p]));
   const periodCount =
@@ -255,6 +265,51 @@ export default function LiveMatchScreen() {
           </Pressable>
         </View>
       </View>
+
+      {/* Next Rotation Buzzer Card */}
+      {(() => {
+        const nextPendingSub = allPlannedSubs
+          .filter((s) => (isWholeMatchMode || s.period === activePeriod) && !s.executed)
+          .sort((a, b) => a.targetMinute - b.targetMinute)[0];
+        const intervalSecs = Math.max(1, subIntervalMinutes) * 60;
+        const safeAnchor = Math.min(elapsedSeconds, Math.max(0, buzzerAnchorSeconds));
+        const elapsedSinceAnchor = Math.max(0, elapsedSeconds - safeAnchor);
+        const intoInterval = elapsedSinceAnchor % intervalSecs;
+        const intervalRemaining =
+          elapsedSinceAnchor > 0 && intoInterval === 0 ? 0 : intervalSecs - intoInterval;
+        const secondsRemaining = nextPendingSub
+          ? Math.max(0, Math.round(nextPendingSub.targetMinute * 60) - elapsedSeconds)
+          : intervalRemaining;
+
+        return (
+          <View style={styles.buzzerCard}>
+            <View style={styles.buzzerHeader}>
+              <Text style={styles.buzzerTitle}>🔔 NEXT ROTATION BUZZER</Text>
+              <Text style={styles.buzzerMeta}>
+                {nextPendingSub
+                  ? `Next Window: ${Math.round(nextPendingSub.targetMinute)}'`
+                  : `Every ${subIntervalMinutes}m`}
+                {safeAnchor > 0 ? ` · Reset ${formatStopwatch(safeAnchor)}` : ''}
+              </Text>
+            </View>
+            <Text style={styles.buzzerDigits}>{formatStopwatch(secondsRemaining)}</Text>
+            <View style={styles.buzzerActions}>
+              <Pressable style={styles.buzzerActionBtn} onPress={restartRotationBuzzer}>
+                <Text style={styles.buzzerActionText}>↺ Restart Buzzer</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.buzzerActionBtn, styles.buzzerConfigBtn]}
+                onPress={() => {
+                  setConfigInterval(subIntervalMinutes);
+                  setScheduleConfigModalOpen(true);
+                }}
+              >
+                <Text style={styles.buzzerConfigText}>⚙️ Configure Schedule</Text>
+              </Pressable>
+            </View>
+          </View>
+        );
+      })()}
 
       {/* Scheduled Rolling Substitutions */}
       <View style={styles.subsSection}>
@@ -537,6 +592,152 @@ export default function LiveMatchScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Inline Configure Sub Schedule Modal */}
+      <Modal visible={scheduleConfigModalOpen} transparent animationType="slide">
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>⚙️ Configure Sub Schedule (Live)</Text>
+            <Text style={styles.subHint}>
+              Adjust the buzzer interval or regenerate remaining substitutions from minute{' '}
+              {Math.floor(elapsedSeconds / 60)}&apos; without leaving Live Match.
+            </Text>
+
+            <Text style={[styles.sectionTitle, { fontSize: 13, marginTop: 6, marginBottom: 6 }]}>
+              Rotation Interval:
+            </Text>
+            <View style={styles.pillGrid}>
+              {[5, 8, 10, 12, 15].map((mins) => (
+                <Pressable
+                  key={mins}
+                  style={[
+                    styles.playerChip,
+                    { minHeight: 44, justifyContent: 'center' },
+                    configInterval === mins && styles.playerChipSelected,
+                  ]}
+                  onPress={() => setConfigInterval(mins)}
+                >
+                  <Text style={styles.playerChipText}>{mins}m</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={[styles.sectionTitle, { fontSize: 13, marginTop: 4, marginBottom: 6 }]}>
+              Subs Per Window:
+            </Text>
+            <View style={styles.pillGrid}>
+              {(
+                [
+                  { value: 'auto', label: 'Auto' },
+                  { value: 1, label: '1' },
+                  { value: 2, label: '2' },
+                  { value: 3, label: '3' },
+                  { value: 'all_bench', label: 'All' },
+                ] as { value: SubsPerWindowOption; label: string }[]
+              ).map((opt) => (
+                <Pressable
+                  key={String(opt.value)}
+                  style={[
+                    styles.playerChip,
+                    { minHeight: 44, justifyContent: 'center' },
+                    configSubsPerWindow === opt.value && styles.playerChipSelected,
+                  ]}
+                  onPress={() => setConfigSubsPerWindow(opt.value)}
+                >
+                  <Text style={styles.playerChipText}>{opt.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Pressable
+              style={[
+                styles.playerChip,
+                { marginBottom: 12, minHeight: 44, justifyContent: 'center' },
+                configEnsureEveryone && styles.playerChipSelected,
+              ]}
+              onPress={() => setConfigEnsureEveryone((prev) => !prev)}
+            >
+              <Text style={styles.playerChipText}>
+                {configEnsureEveryone ? '✅ ' : '⬜ '}Ensure everyone is a sub at least once
+              </Text>
+            </Pressable>
+
+            <Pressable
+              disabled={configApplying}
+              style={[styles.finishConfirmBtn, { backgroundColor: '#f59e0b', minHeight: 44 }]}
+              onPress={async () => {
+                setConfigApplying(true);
+                try {
+                  await reconfigureLiveSubSchedule({ intervalMinutes: configInterval });
+                  setScheduleConfigModalOpen(false);
+                } finally {
+                  setConfigApplying(false);
+                }
+              }}
+            >
+              <Text style={styles.finishConfirmText}>
+                Save Interval Only ({configInterval}m)
+              </Text>
+            </Pressable>
+
+            <Pressable
+              disabled={configApplying}
+              style={[styles.finishConfirmBtn, { minHeight: 44 }]}
+              onPress={async () => {
+                setConfigApplying(true);
+                try {
+                  const plans: SuggestedSubPlan[] = await fetchSuggestedSubs(
+                    configInterval,
+                    configSubsPerWindow,
+                    configEnsureEveryone,
+                    activePeriod,
+                    Math.floor(elapsedSeconds / 60)
+                  );
+                  await reconfigureLiveSubSchedule({
+                    intervalMinutes: configInterval,
+                    plansToApply: plans,
+                  });
+                  setScheduleConfigModalOpen(false);
+                } finally {
+                  setConfigApplying(false);
+                }
+              }}
+            >
+              <Text style={styles.finishConfirmText}>
+                {configApplying ? 'Regenerating...' : '🔄 Regenerate & Apply Plan'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              disabled={configApplying}
+              style={[styles.cancelBtn, { marginBottom: 8, minHeight: 44, justifyContent: 'center' }]}
+              onPress={async () => {
+                setConfigApplying(true);
+                try {
+                  await reconfigureLiveSubSchedule({
+                    intervalMinutes: configInterval,
+                    clearRemainingSchedule: true,
+                  });
+                  setScheduleConfigModalOpen(false);
+                } finally {
+                  setConfigApplying(false);
+                }
+              }}
+            >
+              <Text style={[styles.cancelBtnText, { color: '#fda4af' }]}>
+                Clear Schedule (Interval Only)
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={[styles.cancelBtn, { minHeight: 44, justifyContent: 'center' }]}
+              onPress={() => setScheduleConfigModalOpen(false)}
+            >
+              <Text style={styles.cancelBtnText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -777,6 +978,66 @@ const styles = StyleSheet.create({
   resetBtnText: {
     color: '#cbd5e1',
     fontWeight: '800',
+  },
+  buzzerCard: {
+    backgroundColor: '#0f172a',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    marginBottom: 18,
+  },
+  buzzerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  buzzerTitle: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  buzzerMeta: {
+    color: '#cbd5e1',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  buzzerDigits: {
+    color: '#fbbf24',
+    fontSize: 38,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+    marginBottom: 12,
+  },
+  buzzerActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  buzzerActionBtn: {
+    flex: 1,
+    minHeight: 44,
+    backgroundColor: '#1e293b',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#f59e0b',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  buzzerActionText: {
+    color: '#fcd34d',
+    fontWeight: '800',
+    fontSize: 12,
+  },
+  buzzerConfigBtn: {
+    borderColor: '#38bdf8',
+  },
+  buzzerConfigText: {
+    color: '#7dd3fc',
+    fontWeight: '800',
+    fontSize: 12,
   },
   subsSection: {
     marginTop: 4,

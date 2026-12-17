@@ -260,7 +260,9 @@ If you use rolling substitutions within halves (e.g. every 5, 8, 10, 12, or 15 m
   - **Apply Plan to Match Schedule:** Tap **Apply Plan to Match Schedule** to sync your multi-window timeline directly into **Live Match**, **Fair Play Minutes**, and **WhatsApp** exports (automatically carrying end-of-period pitch and bench states forward into the next period).
 - **Live Match Scheduled Substitutions:** Inside **Live Match**, SubShuffle triggers a visual notification and audio cue (referee whistle) when your scheduled substitution window opens:
   - The **Scheduled Mid-Game Rolling Substitutions** panel displays each upcoming swap with a **1-tap Execute Sub** button that logs the exact match minute and updates the pitch lineup immediately.
-  - Need to queue another swap or adjust your plan pitchside? Tap **+ Schedule Sub** right inside **Live Match** (or tap the trash icon on any queued card) to add or remove scheduled substitutions on the fly.
+  - **Restart Next Rotation Buzzer:** Made a substitution early or after a stoppage? Tap **Restart Buzzer** on the **Next Rotation Buzzer** card (on web or mobile) to restart the rotation countdown from the current match clock without pausing or resetting your main match stopwatch (mobile background alarms re-arm automatically).
+  - **Reconfigure Sub Schedule Inline:** Tap **Configure Schedule** on the **Next Rotation Buzzer** card (or **Configure Plan** in the rolling substitutions header) to change your rotation interval (`5m`–`15m` or custom), adjust **Subs per Window**, toggle **Ensure everyone is a sub at least once**, or regenerate/clear remaining substitutions from your current on-pitch lineup without leaving the Live Match screen.
+  - Need to queue a single swap? Tap **+ Schedule Sub** right inside **Live Match** (or tap the trash icon on any queued card) to add or remove individual scheduled substitutions on the fly.
 
 ### Mid-Match Injuries & Early Departure Rebalancing
 Grassroots football is unpredictable — a player gets injured in the 12th minute or has to leave early:

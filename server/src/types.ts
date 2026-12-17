@@ -170,6 +170,7 @@ export interface LiveMatchPeriodTimer {
   isRunning: boolean;
   startedAt?: string; // ISO string when timer was started
   stoppageSeconds?: number; // Optional added injury/stoppage time in seconds
+  buzzerAnchorSeconds?: number; // Elapsed seconds offset where the Next Rotation Buzzer was last restarted
 }
 
 export interface LiveMatchState {
@@ -279,6 +280,8 @@ export type SubsPerWindowOption = 'auto' | 'all_bench' | number;
 export interface SuggestedSubsOptions {
   subsPerWindow?: SubsPerWindowOption;
   ensureEveryoneSubbedOnce?: boolean;
+  fromPeriod?: number;
+  fromMinute?: number;
 }
 
 export interface SingleSubChange {

@@ -280,6 +280,97 @@ describe('Live Match State & Synchronized Timer Suite (Issue #14)', () => {
     assert.equal(body.fixture.liveMatchState.subLog[0].offPlayerId, 'p6');
   });
 
+  it('PUT /api/fixtures/:id/live-state persists and clamps buzzerAnchorSeconds and subIntervalMinutes', async () => {
+    const startedAt = new Date().toISOString();
+    const res = await fetch(`${baseUrl}/api/fixtures/${testFixtureId}/live-state`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        isRunning: true,
+        currentPeriod: 1,
+        startedAt,
+        elapsedSeconds: 420,
+        subIntervalMinutes: 6,
+        periodTimers: {
+          1: {
+            isRunning: true,
+            startedAt,
+            elapsedSeconds: 420,
+            buzzerAnchorSeconds: 420,
+          },
+        },
+      }),
+    });
+
+    assert.equal(res.status, 200);
+    const body: any = await res.json();
+    assert.equal(body.fixture.liveMatchState.subIntervalMinutes, 6);
+    assert.equal(body.fixture.liveMatchState.periodTimers[1].buzzerAnchorSeconds, 420);
+
+    // Out-of-bounds values are clamped safely
+    const clampedRes = await fetch(`${baseUrl}/api/fixtures/${testFixtureId}/live-state`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        isRunning: false,
+        currentPeriod: 1,
+        elapsedSeconds: 100,
+        subIntervalMinutes: 99,
+        periodTimers: {
+          1: {
+            isRunning: false,
+            elapsedSeconds: 100,
+            buzzerAnchorSeconds: -25,
+          },
+        },
+      }),
+    });
+    assert.equal(clampedRes.status, 200);
+    const clampedBody: any = await clampedRes.json();
+    assert.equal(clampedBody.fixture.liveMatchState.subIntervalMinutes, 45);
+    assert.equal(clampedBody.fixture.liveMatchState.periodTimers[1].buzzerAnchorSeconds, 0);
+  });
+
+  it('GET /api/fixtures/:id/suggested-subs respects fromPeriod and fromMinute for mid-game reconfiguration', async () => {
+    // Seed players in storage so rotationService resolves them cleanly
+    const playerIds = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
+    for (const pid of playerIds) {
+      await storage.savePlayer({
+        id: pid,
+        teamId: testTeamId,
+        name: `Player ${pid}`,
+        preferredPositions: pid === 'p1' ? ['Goalkeeper'] : ['Midfield', 'Attack'],
+        unavailableDates: [],
+        matchesPlayed: 0,
+        totalMinutesPlayed: 0,
+      });
+    }
+
+    const resP1 = await fetch(
+      `${baseUrl}/api/fixtures/${testFixtureId}/suggested-subs?interval=6&fromPeriod=1&fromMinute=10`
+    );
+    assert.equal(resP1.status, 200);
+    const bodyP1: any = await resP1.json();
+    assert.ok(Array.isArray(bodyP1.plans) && bodyP1.plans.length > 0);
+    const p1Windows = bodyP1.plans[0].windows.filter((w: any) => w.period === 1);
+    assert.ok(p1Windows.length > 0);
+    assert.ok(p1Windows.every((w: any) => w.minute >= 16));
+
+    // When reconfiguring in Period 2 at minute 5, Period 1 windows are skipped and Period 2 starts at 25 + 5 + 6 = 36'
+    const resP2 = await fetch(
+      `${baseUrl}/api/fixtures/${testFixtureId}/suggested-subs?interval=6&fromPeriod=2&fromMinute=5`
+    );
+    assert.equal(resP2.status, 200);
+    const bodyP2: any = await resP2.json();
+    assert.ok(Array.isArray(bodyP2.plans) && bodyP2.plans.length > 0);
+    const allWindows = bodyP2.plans[0].windows;
+    assert.ok(allWindows.every((w: any) => w.period >= 2));
+    assert.ok(allWindows.length > 0);
+    assert.equal(allWindows[0].minute, 36);
+    // Period 2 lineup in fixture has p6 on bench, so first Period 2 window should bring on p6
+    assert.ok(allWindows[0].subChanges.some((ch: any) => ch.onPlayerId === 'p6'));
+  });
+
   it('PUT /api/fixtures/:id/live-state returns 404 for unknown fixture', async () => {
     const res = await fetch(`${baseUrl}/api/fixtures/non_existent_fixture/live-state`, {
       method: 'PUT',

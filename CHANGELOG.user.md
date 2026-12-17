@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- **Restart Rotation Buzzer & Reconfigure Sub Schedule Inside Live Match** ([#50](https://github.com/rossdevereux/subshuffle/issues/50)):
+  - Made a substitution slightly early or late on the touchline? Tap **Restart Buzzer** directly on the **Next Rotation Buzzer** card inside **Live Match** (on web or mobile) to restart your rotation countdown from the current match clock without stopping or resetting the main stopwatch.
+  - Need to change your rotation interval (e.g. from 10 minutes to 5 or 8 minutes) or rebuild your substitution plan mid-game? Tap **Configure Schedule** (or **Configure Plan**) right inside **Live Match** to update the interval, change subs per window, or regenerate remaining substitutions from your current on-pitch lineup without ever leaving the live match screen.
+
 ## [1.13.4] - 2026-11-29
 
 ### Security

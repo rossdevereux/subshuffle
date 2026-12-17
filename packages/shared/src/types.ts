@@ -133,6 +133,7 @@ export interface LiveMatchPeriodTimer {
   startedAt?: number;
   completed?: boolean;
   stoppageSeconds?: number;
+  buzzerAnchorSeconds?: number;
 }
 
 export interface InGameSubLog {
@@ -158,6 +159,7 @@ export interface LiveMatchState {
   periodTimers?: LiveMatchPeriodTimer[];
   subLogs?: InGameSubLog[];
   subLog?: InGameSubLog[];
+  subIntervalMinutes?: number;
   updatedAt?: string;
 }
 
